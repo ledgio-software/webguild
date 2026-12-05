@@ -1,0 +1,119 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from webguild.cloud.alerts import Mailer, make_mailer
+from webguild.cloud.db import Database
+from webguild.cloud.security import LoginLimiter
+from webguild.cloud.settings import CloudSettings, get_settings
+from webguild.cloud.tenancy import NotFound
+from webguild.cloud.web.deps import LoginRequired
+from webguild.cloud.web.render import render
+from webguild.core.config import ScannerConfig
+from webguild.scanner.network import Network
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+@dataclass
+class AppState:
+    settings: CloudSettings
+    db: Database
+    network: Network
+    mailer: Mailer
+    limiter: LoginLimiter
+
+
+def content_security_policy(nonce: str) -> str:
+    return "; ".join([
+        "default-src 'self'",
+        f"script-src 'nonce-{nonce}' 'strict-dynamic'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "connect-src 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+        "base-uri 'none'",
+        "object-src 'none'",
+    ])
+
+
+def create_app(
+    settings: CloudSettings | None = None,
+    *,
+    db: Database | None = None,
+    network: Network | None = None,
+    mailer: Mailer | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+    state = AppState(
+        settings=settings,
+        db=db or Database(settings.database_url),
+        network=network or Network(ScannerConfig()),
+        mailer=mailer or make_mailer(settings),
+        limiter=LoginLimiter(settings.login_max_failures, settings.login_window_minutes * 60),
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if settings.auto_create_tables:
+            await state.db.create_all()
+        yield
+        await state.network.aclose()
+        await state.db.dispose()
+
+    app = FastAPI(title="WebGuild", lifespan=lifespan, docs_url=None, redoc_url=None,
+                  openapi_url=None)
+    app.state.wg = state
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        nonce = secrets.token_urlsafe(16)
+        request.state.csp_nonce = nonce
+        response = await call_next(request)
+        h = response.headers
+        h["Content-Security-Policy"] = content_security_policy(nonce)
+        h["X-Content-Type-Options"] = "nosniff"
+        h["X-Frame-Options"] = "DENY"
+        h["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        h["Cross-Origin-Opener-Policy"] = "same-origin"
+        if settings.secure_cookies:
+            h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if not request.url.path.startswith("/static/"):
+            h["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(LoginRequired)
+    async def _login_required(request: Request, _exc: LoginRequired) -> Response:
+        target = "/login"
+        if request.headers.get("HX-Request"):
+            return Response(status_code=200, headers={"HX-Redirect": target})
+        return RedirectResponse(target, status_code=303)
+
+    @app.exception_handler(NotFound)
+    async def _not_found(request: Request, _exc: NotFound) -> Response:
+        return render(request, "error.html", {"message": "Not found."}, status_code=404)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, bool]:
+        return {"ok": True}
+
+    from webguild.cloud.web import routes_auth, routes_sites
+
+    app.include_router(routes_auth.router)
+    app.include_router(routes_sites.router)
+    return app

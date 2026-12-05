@@ -34,7 +34,8 @@ Prices below are starting guesses to test with the first customers, not decision
 
 | | Free | Pro | Agency |
 |---|---|---|---|
-| Sites | 1 | 10 | 50 (more on request) |
+| Monitored sites (need an account) | 1 | 10 | 50 (more on request) |
+| One-off public scan of any URL (basic checks, no account) | Yes | Yes | Yes |
 | Agents (servers/computers) | 1 | 5 | 25 |
 | Outside scan | Weekly | Daily | Daily |
 | Uptime check | Every 15 min | Every 5 min | Every 1 min |
@@ -209,19 +210,53 @@ webguild/
 
 ## Roadmap
 
-Built by one person, so each phase ends with something usable.
+Built by one person, so each phase ends with something usable. The weeks are estimates with
+room for the business setup; the "done when" goal matters more than the date.
 
 | Phase | Weeks | Build | Done when |
 |---|---|---|---|
 | 0. Start | 1 | Repo, `core` package, list of all my own sites | Every site I run is in one list |
 | 1. Scanner | 1–3 | Outside checks with plain-language fixes; `webguild scan` CLI | I scan all my sites and fix what it finds |
-| 2. Cloud + free plan | 4–7 | Accounts, add site, domain verification, scheduled scans, uptime checks, dashboard, email alerts | Free plan live; 10 outside users signed up |
-| 3. Agent v1 + Pulse | 8–11 | Windows and Linux agent (heartbeat, health, services, local URL), enrol flow, tray icon; Python middleware; heartbeat URLs | Agent running on my own servers and 3 customer machines |
-| 4. Paid plans | 12–14 | Paystack billing, plan limits, PDF and white-label reports, WhatsApp alerts | First 5 paying customers |
-| 5. Deeper protection | Month 4–6 | Agent v2 (file integrity, log analysis, inventory); macOS agent; vulnerability prioritiser with GitHub | Paying customers using agent v2 |
-| Later | — | JS snippet, WordPress plugin, optional blocking, team roles, public API | Driven by what customers ask for |
+| 2. Cloud + free plan | 4–9 | Accounts, add site, domain verification, scheduled scans, uptime checks, dashboard, email alerts, maintenance pause; public "scan your site" page; admin back office; company and data-protection registration | Free plan live; 10 outside users signed up |
+| 3. Agent v1 + Pulse | 10–14 | Windows and Linux agent (heartbeat, health, services, local URL, Windows checks), enrol flow, tray icon; Python middleware; heartbeat URLs | Agent running on my own servers and 3 customer machines |
+| 4. Paid plans | 15–18 | Paystack billing and billing rules, plan limits, PDF and white-label reports, WhatsApp alerts, cost sheet | First 5 paying customers |
+| 5. Deeper protection | Month 5–7 | Agent v2 (file integrity, log analysis, inventory); macOS agent; vulnerability prioritiser with GitHub | Paying customers using agent v2 |
+| Later | — | JS snippet, WordPress plugin, optional blocking, team roles, public API, public status pages for customers, AI explanations and WhatsApp assistant, French, a paid "fix it for me" service | Driven by what customers ask for |
 
 The WAF reverse proxy and deception features from the original design are not on this roadmap. They sit in live traffic or need deep access to customer systems, which carries too much risk for a one-person service. Revisit them once there is a team, and build any WAF on a proven engine (Coraza or ModSecurity with the OWASP Core Rule Set) rather than from scratch.
+
+## Technical requirements
+
+Rules every part of the system must follow. They were added after reviewing the first draft.
+
+| Requirement | Rule |
+|---|---|
+| **Customer data kept apart** | Every table carries the organisation ID, and every query filters by it through one shared helper. Tests try to read, change and delete another organisation's data and must get "not found". |
+| **Our outage is not their outage** | Before sending a "silent agent" or "site down" alert, check that our own ingest and workers were healthy over that period. If they weren't, hold the alerts and recheck. |
+| **Confirm before "down"** | A failed uptime check is retried after a short wait, and later from a second location, before an alert is sent. |
+| **Scanner IP list** | Publish the scanner's IP addresses so customers can allow them in Cloudflare and firewalls. A refused request is reported as "blocked", not "down". |
+| **Versioned API** | Agent and Pulse endpoints live under `/v1/`. Older agents keep working when the API changes. |
+| **Light agent** | Under 50 MB of memory and near-zero CPU when idle. Uninstalling removes everything. |
+| **Maintenance windows** | Customers can pause alerts for a site while they deploy. |
+| **Windows checks in the agent** | Windows Defender status, pending Windows updates and the Event Log. |
+| **Staging and test sites** | A staging copy of the cloud, automatic deploys, and deliberately broken test sites that prove each check works. |
+| **Our own security** | WebGuild's dashboard must pass WebGuild's own scanner: strict headers, no third-party scripts, server-side sessions, CSRF protection. |
+
+## Business and operations
+
+| Area | What's needed | When |
+|---|---|---|
+| **Costs** | Monthly cost sheet: servers, email, WhatsApp per message, Paystack fees, code-signing certificate (about $200–400/year), domain. Work out the cost of each free user before setting prices. | Before paid plans |
+| **Mobile Money renewals** | Confirm with Paystack whether Mobile Money can renew automatically. If not, sell prepaid months or years with payment reminders. | Before paid plans |
+| **Billing rules** | Trial or not, failed payments (grace period), downgrades (which sites stay active), invoices and receipts, refunds, tax. | Before paid plans |
+| **Company registration** | Register the business (needed for a full Paystack account) and register with Ghana's Data Protection Commission. | Before launch |
+| **Getting customers** | A free public "scan your website" page that gives a grade people can share. First users: agencies you know and your existing clients. | Launch |
+| **Free-plan abuse** | Email verification, one free account per person, rate limits on public scans. | Launch |
+| **Support** | A help page for every finding, and a WhatsApp support line. | Launch |
+| **Admin back office** | See customers, plans and problems; help them without editing the database by hand. | Launch |
+| **Data rights** | Customers can export their data and delete their account. | Launch |
+| **Status page** | A public status page for WebGuild itself. | Launch |
+| **Backups** | Automatic database backups and at least one tested restore. | Launch |
 
 ## How we'll know it's working
 
@@ -231,8 +266,8 @@ The WAF reverse proxy and deception features from the original design are not on
 | Free sign-ups | 50 |
 | Paying customers | 5 |
 | False alarms | Under 1 in 10 alerts reported as wrong |
-| Time from problem to alert | Under 5 minutes for downtime and silent agents |
-| Missed heartbeats from our own outages | Zero (our cloud is monitored from a second location) |
+| Time from problem to alert (paid plans) | Under 5 minutes for downtime and silent agents |
+| False "agent down" alerts caused by our own outages | Zero (see the outage rule under Technical requirements) |
 
 ## Risks
 

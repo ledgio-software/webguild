@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}Sites{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Your sites</h1>
+  <p>{{ sites|length }} of {{ plan.max_sites }} site{{ 's' if plan.max_sites != 1 }} on the {{ plan.label }} plan</p>
+</hgroup>
+
+{% if sites %}
+<div class="overflow-auto">
+<table>
+  <thead>
+    <tr><th>Site</th><th>Uptime</th><th>Security</th><th>Last scan</th><th>Owner verified</th></tr>
+  </thead>
+  <tbody>
+  {% for s in sites %}
+    <tr>
+      <td><a href="/sites/{{ s.id }}"><strong>{{ s.name }}</strong></a><br><small>{{ s.url }}</small></td>
+      <td>{{ m.uptime(s) }}</td>
+      <td>{% if s.last_scan_at %}{{ m.severity(s.worst) }}{% else %}<small>Pending</small>{% endif %}</td>
+      <td><small>{{ s.last_scan_at|ago }}</small></td>
+      <td>{{ 'Yes' if s.verified_at else 'No' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>No sites yet. Add your first website below.</p>
+{% endif %}
+
+{% if can_add or add_error %}
+<article>
+  <h2>Add a site</h2>
+  {% if add_error %}<p class="error" role="alert">{{ add_error }}</p>{% endif %}
+  {% if can_add %}
+  <form method="post" action="/sites">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="grid">
+      <label>Name
+        <input name="name" placeholder="My shop" maxlength="200" value="{{ form.name or '' }}">
+      </label>
+      <label>Website address
+        <input name="url" required placeholder="https://example.com" value="{{ form.url or '' }}">
+      </label>
+    </div>
+    <button type="submit">Add site</button>
+  </form>
+  {% endif %}
+</article>
+{% else %}
+<p><small>You are using all the sites on the {{ plan.label }} plan. Paid plans with more sites are coming soon.</small></p>
+{% endif %}
+{% endblock %}

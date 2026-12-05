@@ -1,0 +1,10 @@
+{% macro severity(sev) -%}
+  {%- if sev -%}<span class="badge sev-{{ sev }}">{{ sev|upper }}</span>
+  {%- else -%}<span class="badge sev-ok">OK</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro uptime(site) -%}
+  {%- if site.is_up is none -%}<span class="badge sev-info">Checking…</span>
+  {%- elif site.is_up -%}<span class="badge sev-ok">Up</span>
+  {%- else -%}<span class="badge sev-critical">Down</span>{%- endif -%}
+{%- endmacro %}

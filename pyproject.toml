@@ -22,13 +22,28 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+cloud = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy[asyncio]>=2.0",
+    "aiosqlite>=0.20",        # development and tests
+    "asyncpg>=0.30",          # production PostgreSQL
+    "jinja2>=3.1",
+    "python-multipart>=0.0.18",
+    "pwdlib[argon2]>=0.2",    # Argon2id password hashing
+    "pydantic-settings>=2.6",
+    "aiosmtplib>=3.0",
+    "email-validator>=2.2",
+]
 dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8"]
 
 [project.scripts]
 webguild = "webguild.cli.main:app"
+webguild-cloud = "webguild.cloud.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/webguild"]
+artifacts = ["src/webguild/cloud/web/templates/**", "src/webguild/cloud/web/static/**"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -42,3 +57,6 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "SIM", "RUF"]
 ignore = ["S101"]   # assert is fine in tests
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "E501"]   # test passwords and long assertion lines

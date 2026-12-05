@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Sign up{% endblock %}
+{% block content %}
+<article class="narrow">
+  <h1>Create your free account</h1>
+  <p>Monitor one website for free: uptime, SSL and security checks, with email alerts.</p>
+  <form method="post" action="/signup">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label>Business or team name
+      <input name="org_name" required maxlength="200" value="{{ form.org_name or '' }}"
+             {% if errors and errors.org_name %}aria-invalid="true"{% endif %}>
+      {% if errors and errors.org_name %}<small class="error">{{ errors.org_name }}</small>{% endif %}
+    </label>
+    <label>Your name
+      <input name="name" maxlength="200" autocomplete="name" value="{{ form.name or '' }}">
+    </label>
+    <label>Email
+      <input type="email" name="email" required autocomplete="email" value="{{ form.email or '' }}"
+             {% if errors and errors.email %}aria-invalid="true"{% endif %}>
+      {% if errors and errors.email %}<small class="error">{{ errors.email }}</small>{% endif %}
+    </label>
+    <label>Password
+      <input type="password" name="password" required minlength="10" autocomplete="new-password"
+             {% if errors and errors.password %}aria-invalid="true"{% endif %}>
+      <small class="{{ 'error' if errors and errors.password else '' }}">
+        {{ errors.password if errors and errors.password else 'At least 10 characters.' }}
+      </small>
+    </label>
+    <button type="submit">Create account</button>
+  </form>
+  <p><small>Already have an account? <a href="/login">Log in</a>.</small></p>
+</article>
+{% endblock %}

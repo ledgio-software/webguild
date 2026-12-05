@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
+  <title>{% block title %}WebGuild{% endblock %} · WebGuild</title>
+  <link rel="stylesheet" href="/static/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" nonce="{{ request.state.csp_nonce }}" defer></script>
+</head>
+<body{% if csrf %} hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>
+  <header class="container">
+    <nav>
+      <ul><li><a href="/" class="brand">WebGuild</a></li></ul>
+      <ul>
+        {% if current %}
+          <li><a href="/sites">Sites</a></li>
+          <li><small>{{ current.org.name }} · {{ plan.label }} plan</small></li>
+          <li>
+            <form method="post" action="/logout" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf }}">
+              <button type="submit" class="secondary outline">Log out</button>
+            </form>
+          </li>
+        {% else %}
+          <li><a href="/login">Log in</a></li>
+          <li><a href="/signup" role="button">Sign up</a></li>
+        {% endif %}
+      </ul>
+    </nav>
+  </header>
+  <main class="container">
+    {% if flash %}<article class="flash flash-{{ flash_kind }}" role="status">{{ flash }}</article>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="container"><small>WebGuild · security and uptime monitoring for your websites</small></footer>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<div id="scan-status"
+  {% if scan_state in ("running", "queued") %}
+     hx-get="/sites/{{ site.id }}/status?was_busy=1" hx-trigger="every 3s" hx-swap="outerHTML"
+  {% endif %}>
+  {% if scan_state == "running" %}
+    <p aria-busy="true">Scanning now…</p>
+  {% elif scan_state == "queued" %}
+    <p aria-busy="true">Scan queued, starting shortly…</p>
+  {% else %}
+    <p>Last scan {{ site.last_scan_at|ago }}. Next scheduled scan {{ site.next_scan_at|ago }}.</p>
+    <button hx-post="/sites/{{ site.id }}/scan" hx-target="#scan-status" hx-swap="outerHTML"
+            class="outline">Scan now</button>
+  {% endif %}
+  {% if message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+</div>

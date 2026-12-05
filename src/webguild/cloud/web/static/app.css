@@ -1,0 +1,38 @@
+/* WebGuild dashboard styles, on top of Pico CSS. No inline styles (strict CSP). */
+
+.brand { font-weight: 800; letter-spacing: -0.02em; text-decoration: none; }
+.narrow { max-width: 30rem; margin-inline: auto; }
+form.inline { display: inline; margin: 0; }
+form.inline button { margin: 0; padding: 0.3rem 0.8rem; }
+.muted { color: var(--pico-muted-color); }
+.error { color: #c62828; }
+.success { color: #2e7d32; }
+
+.flash { padding: 0.8rem 1rem; }
+.flash-error { border-left: 4px solid #c62828; }
+.flash-success { border-left: 4px solid #2e7d32; }
+.flash-info { border-left: 4px solid #1565c0; }
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.3rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.sev-critical { background: #c62828; color: #fff; }
+.sev-high { background: #ef6c00; color: #fff; }
+.sev-medium { background: #f9a825; color: #222; }
+.sev-low { background: #0277bd; color: #fff; }
+.sev-info { background: #9e9e9e; color: #fff; }
+.sev-ok { background: #2e7d32; color: #fff; }
+
+details.finding { border-bottom: 1px solid var(--pico-muted-border-color); padding-bottom: 0.5rem; }
+details.finding summary { line-height: 1.8; }
+
+button.danger { background: #c62828; border-color: #c62828; }
+
+/* HTMX indicator styles (htmx's own inline styles are disabled for the CSP). */
+.htmx-indicator { opacity: 0; transition: opacity 200ms ease-in; }
+.htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }

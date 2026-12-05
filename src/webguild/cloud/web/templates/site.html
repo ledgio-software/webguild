@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ site.name }}{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>{{ site.name }} {{ m.uptime(site) }}</h1>
+  <p><a href="{{ site.url }}" rel="noopener noreferrer" target="_blank">{{ site.url }}</a></p>
+</hgroup>
+
+<div class="grid">
+  <article>
+    <header><strong>Uptime</strong></header>
+    {% if site.is_up is none %}
+      <p>First check starts within a minute.</p>
+    {% elif site.is_up %}
+      <p>Up. Responded in {{ site.last_response_ms }} ms, checked {{ site.last_uptime_at|ago }}.</p>
+    {% else %}
+      <p class="error">Down since {{ site.down_since|when }} ({{ site.down_since|ago }}).</p>
+      <p><small>{{ site.last_uptime_error }}</small></p>
+    {% endif %}
+    {% if paused %}<p><span class="badge sev-medium">Alerts paused</span> until {{ site.paused_until|when }}</p>{% endif %}
+  </article>
+  <article>
+    <header><strong>Security scan</strong></header>
+    {% include "partials/scan_status.html" %}
+  </article>
+</div>
+
+<section>
+  <h2>Problems found</h2>
+  {% if not last_scan %}
+    <p>The first scan has not finished yet.</p>
+  {% elif not findings %}
+    <p class="success">No problems found in the last scan. 🎉</p>
+  {% else %}
+    {% for f in findings %}
+    <details class="finding">
+      <summary>{{ m.severity(f.severity) }} <strong>{{ f.title }}</strong> <small class="muted">{{ f.check_id }}</small></summary>
+      <p>{{ f.detail }}</p>
+      {% if f.why %}<p><strong>Why it matters:</strong> {{ f.why }}</p>{% endif %}
+      {% if f.fix %}<p><strong>How to fix:</strong> {{ f.fix }}</p>{% endif %}
+    </details>
+    {% endfor %}
+  {% endif %}
+  {% if last_scan %}
+  <details>
+    <summary><small>Checks in the last scan ({{ last_scan.finished_at|ago }}{{ ', deep' if last_scan.deep }})</small></summary>
+    <table>
+      <tbody>
+      {% for c in last_scan.checks %}
+        <tr><td>{{ c.check }}</td><td>{{ c.outcome }}</td><td><small>{{ c.message }}</small></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Ownership</h2>
+  {% if site.verified_at %}
+    <p class="success">Verified {{ site.verified_at|ago }} (by {{ site.verify_method }}).
+    {% if not deep_allowed %}Deep checks (exposed secret files, Supabase database access) are included in paid plans.{% else %}Deep checks are on.{% endif %}</p>
+  {% else %}
+    <p>Prove you own this site to unlock deep checks: exposed secret files and open database tables. Use <strong>one</strong> of these methods, then press Verify.</p>
+    <div class="grid">
+      <article>
+        <header><strong>DNS record</strong></header>
+        <p>Add a TXT record:</p>
+        <p><small>Name</small><br><code>{{ verify.dns_name }}</code></p>
+        <p><small>Value</small><br><code>{{ verify.txt_value }}</code></p>
+      </article>
+      <article>
+        <header><strong>File</strong></header>
+        <p>Upload a text file to:</p>
+        <p><code>{{ verify.file_url }}</code></p>
+        <p><small>Containing</small><br><code>{{ verify.token }}</code></p>
+      </article>
+    </div>
+    <form method="post" action="/sites/{{ site.id }}/verify">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Verify</button>
+    </form>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Recent alerts</h2>
+  {% if alerts %}
+  <table>
+    <tbody>
+    {% for a in alerts %}
+      <tr>
+        <td>{{ m.severity(a.severity) }}</td>
+        <td>{{ a.subject }}{% if a.suppressed %} <small class="muted">(paused, not sent)</small>{% endif %}</td>
+        <td><small>{{ a.created_at|ago }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No alerts yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Settings</h2>
+  <div class="grid">
+    <form method="post" action="/sites/{{ site.id }}/pause">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Pause alerts (for maintenance)
+        <select name="hours">
+          <option value="1">1 hour</option>
+          <option value="4">4 hours</option>
+          <option value="24">24 hours</option>
+          <option value="0">Resume alerts now</option>
+        </select>
+      </label>
+      <button type="submit" class="secondary">Save</button>
+    </form>
+    <div>
+      <p><small>Deleting removes the site, its scans and alerts.</small></p>
+      <button class="danger" hx-post="/sites/{{ site.id }}/delete"
+              hx-confirm="Delete {{ site.name }} and all its history?">Delete site</button>
+    </div>
+  </div>
+</section>
+{% endblock %}
