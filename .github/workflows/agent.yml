@@ -1,0 +1,86 @@
+# Builds the stand-alone WebGuild Agent: the Windows installer and the Linux programs and
+# packages. Run it by hand (Actions -> Build agent -> Run workflow) or by pushing a tag
+# like agent-v0.1.0. Download the results from the run's "Artifacts", and put them in the
+# cloud's WEBGUILD_AGENT_DOWNLOADS folder.
+name: Build agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version number
+        default: 0.1.0
+      server:
+        description: WebGuild address the Windows installer suggests
+        default: https://app.webguild.example
+  push:
+    tags: ["agent-v*"]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version || '0.1.0' }}
+  SERVER: ${{ inputs.server || 'https://app.webguild.example' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pyinstaller -e ".[agent,tray]"
+      - run: python packaging/build_agent.py --tray
+      - name: Smoke test
+        run: |
+          dist\agent\webguild-agent.exe version
+          dist\agent\webguild-agent.exe once
+      - name: Installer (Inno Setup is on GitHub's Windows images)
+        run: |
+          choco install innosetup --no-progress -y
+          iscc /DAppVersion=${{ env.VERSION }} /DServer=${{ env.SERVER }} packaging\windows\webguild-agent.iss
+          Copy-Item dist\agent\WebGuildAgentSetup-${{ env.VERSION }}.exe dist\agent\WebGuildAgentSetup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-windows
+          path: |
+            dist/agent/WebGuildAgentSetup*.exe
+            dist/agent/webguild-agent.exe
+
+  linux:
+    strategy:
+      matrix:
+        include:
+          - {runner: ubuntu-22.04, arch: x86_64, pkgarch: amd64}
+          - {runner: ubuntu-22.04-arm, arch: aarch64, pkgarch: arm64}
+    runs-on: ${{ matrix.runner }}  # an older Ubuntu, so the program runs on older systems too
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pyinstaller -e ".[agent]"
+      - run: python packaging/build_agent.py
+      - name: Smoke test
+        run: |
+          dist/agent/webguild-agent version
+          dist/agent/webguild-agent once
+      - name: Program, checksum and packages
+        run: |
+          cd dist/agent
+          cp webguild-agent webguild-agent-linux-${{ matrix.arch }}
+          sha256sum webguild-agent-linux-${{ matrix.arch }} > webguild-agent-linux-${{ matrix.arch }}.sha256
+          cd ../..
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          export ARCH=${{ matrix.pkgarch }}
+          ~/go/bin/nfpm package -f packaging/linux/nfpm.yaml -p deb -t dist/agent/
+          ~/go/bin/nfpm package -f packaging/linux/nfpm.yaml -p rpm -t dist/agent/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-linux-${{ matrix.arch }}
+          path: |
+            dist/agent/webguild-agent-linux-*
+            dist/agent/*.deb
+            dist/agent/*.rpm

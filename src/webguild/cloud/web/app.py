@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from webguild.cloud import pulse
 from webguild.cloud.alerts import Mailer, make_mailer
 from webguild.cloud.db import Database
 from webguild.cloud.security import LoginLimiter
@@ -20,8 +24,10 @@ from webguild.cloud.tenancy import NotFound
 from webguild.cloud.twofactor import check_key
 from webguild.cloud.web.deps import LoginRequired, TwoFactorRequired
 from webguild.cloud.web.render import redirect, render
+from webguild.core.models import utcnow
 from webguild.scanner.network import Network
 
+log = logging.getLogger("webguild.web")
 STATIC_DIR = Path(__file__).parent / "static"
 
 
@@ -34,6 +40,7 @@ class AppState:
     limiter: LoginLimiter
     reset_limiter: LoginLimiter  # counts password-reset requests, not failures
     public_scan_limiter: LoginLimiter  # counts public scans per IP
+    api_limiters: dict[str, LoginLimiter] = field(default_factory=dict)  # see routes_api
 
 
 def content_security_policy(nonce: str) -> str:
@@ -48,6 +55,17 @@ def content_security_policy(nonce: str) -> str:
         "base-uri 'none'",
         "object-src 'none'",
     ])
+
+
+async def _keep_alive(db: Database) -> None:
+    """Record that the web app is up, so Pulse never blames a job for our own outage."""
+    while True:
+        try:
+            async with db.session() as s:
+                await pulse.mark_alive(s, pulse.WEB, utcnow())
+        except Exception:
+            log.exception("recording that the web app is up failed")
+        await asyncio.sleep(pulse.ALIVE_EVERY.total_seconds())
 
 
 def create_app(
@@ -73,7 +91,11 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         if settings.auto_migrate:
             await state.db.migrate()
+        alive = asyncio.create_task(_keep_alive(state.db))
         yield
+        alive.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await alive
         await state.network.aclose()
         await state.db.dispose()
 
@@ -126,9 +148,12 @@ def create_app(
     from webguild.cloud.web import (
         routes_account,
         routes_admin,
+        routes_api,
         routes_auth,
+        routes_heartbeats,
         routes_public,
         routes_sites,
+        routes_systems,
         routes_team,
     )
 
@@ -136,6 +161,10 @@ def create_app(
     app.include_router(routes_account.router)
     app.include_router(routes_team.router)
     app.include_router(routes_sites.router)
+    app.include_router(routes_heartbeats.router)
+    app.include_router(routes_systems.router)
+    app.include_router(routes_systems.downloads)
+    app.include_router(routes_api.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)
     return app

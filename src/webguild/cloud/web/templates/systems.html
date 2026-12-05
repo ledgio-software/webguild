@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}Systems{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Systems</h1>
+  <p>Servers and computers with the WebGuild Agent installed. It reports every minute, so we know when a machine goes quiet, a disk fills up, a service stops, or Windows protection is off.
+     {{ systems|length }} of {{ plan.max_agents }} on the {{ plan.label }} plan.</p>
+</hgroup>
+
+{% if systems %}
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>System</th><th>Status</th><th>Machine</th><th>Last report</th></tr></thead>
+  <tbody>
+  {% for a in systems %}
+    <tr>
+      <td><a href="/systems/{{ a.id }}"><strong>{{ a.name }}</strong></a></td>
+      <td>{{ m.system_state(a) }}{% if a.issues %} <small>{{ a.issues|length }} problem{{ 's' if a.issues|length != 1 }}</small>{% endif %}</td>
+      <td><small>{{ a.hostname or '' }}{% if a.os %} · {{ a.os|capitalize }}{% endif %}</small></td>
+      <td><small>{{ a.last_seen_at|ago if a.last_seen_at else 'Never' }}</small></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>No systems yet. Add your first server or computer below.</p>
+{% endif %}
+
+{% if can_add or add_error %}
+<article>
+  <h2>Add a system</h2>
+  {% if add_error %}<p class="error" role="alert">{{ add_error }}</p>{% endif %}
+  {% if not current.user.email_verified_at %}
+  <p>Confirm your email first (see the message above), then add your system here.</p>
+  {% elif can_add %}
+  <form method="post" action="/systems">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label>Name
+      <input name="name" required maxlength="200" placeholder="Office server" value="{{ form.name or '' }}">
+    </label>
+    <button type="submit">Add system</button>
+  </form>
+  <p><small>You'll get a one-time code to connect the agent on the machine.</small></p>
+  {% endif %}
+</article>
+{% else %}
+<p><small>You are using all the systems on the {{ plan.label }} plan.</small></p>
+{% endif %}
+{% endblock %}

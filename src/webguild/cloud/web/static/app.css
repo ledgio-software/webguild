@@ -74,3 +74,10 @@ button.danger { background: #c62828; border-color: #c62828; }
 /* HTMX indicator styles (htmx's own inline styles are disabled for the CSP). */
 .htmx-indicator { opacity: 0; transition: opacity 200ms ease-in; }
 .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
+
+/* Pulse */
+.pulse-url { word-break: break-all; user-select: all; }
+.ping-message { white-space: pre-wrap; word-break: break-word; }
+
+/* Systems */
+.enroll-code { font-size: 1.4rem; letter-spacing: .1em; user-select: all; }

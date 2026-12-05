@@ -17,15 +17,20 @@ class Plan:
     history_days: int
     alert_channels: tuple[str, ...]
     max_members: int           # people in the team, owner included
+    max_heartbeats: int        # Pulse check-in URLs for scheduled jobs
+    max_agents: int            # servers and computers running the agent
 
 
 PLANS: dict[str, Plan] = {
     "free": Plan("free", "Free", 1, timedelta(days=7), timedelta(minutes=15), False, 7,
-                 ("email",), max_members=1),
+                 ("email",), max_members=1, max_heartbeats=3,
+                 max_agents=1),
     "pro": Plan("pro", "Pro", 10, timedelta(days=1), timedelta(minutes=5), True, 90,
-                ("email", "whatsapp"), max_members=3),
+                ("email", "whatsapp"), max_members=3, max_heartbeats=20,
+                max_agents=5),
     "agency": Plan("agency", "Agency", 50, timedelta(days=1), timedelta(minutes=1), True, 400,
-                   ("email", "whatsapp", "webhook"), max_members=10),
+                   ("email", "whatsapp", "webhook"), max_members=10, max_heartbeats=100,
+                   max_agents=25),
 }
 
 

@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ agent.name }}{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>{{ agent.name }} {{ m.system_state(agent) }}</h1>
+  <p>{% if agent.hostname %}{{ agent.hostname }} · {{ agent.os|capitalize }} {{ agent.os_version }} · agent {{ agent.agent_version }}{% else %}The agent is not connected yet.{% endif %}</p>
+</hgroup>
+
+{% if code %}
+<article class="enroll">
+  <header><strong>Connect the agent</strong></header>
+  <p>Your one-time code: <code class="enroll-code">{{ code }}</code></p>
+  <p><small>It works once, for one hour, and is shown only now. You can make a new one below at any time.</small></p>
+  {% if "WebGuildAgentSetup.exe" in downloads %}
+  <details open>
+    <summary>Windows 10, 11 or Server</summary>
+    <p><a href="/download/agent/WebGuildAgentSetup.exe" role="button">Download the installer</a></p>
+    <p><small>Run it as administrator and paste the code when asked. For many machines at once:</small></p>
+    <pre><code>WebGuildAgentSetup.exe /VERYSILENT /CODE={{ code }} /SERVER={{ server }}</code></pre>
+  </details>
+  {% else %}
+  <details open>
+    <summary>Windows (PowerShell, run as administrator)</summary>
+    <pre><code>py -m pip install "webguild[agent]"
+webguild-agent enroll {{ code }} --server {{ server }}
+webguild-agent install-service</code></pre>
+  </details>
+  {% endif %}
+  {% if "webguild-agent-linux-x86_64" in downloads %}
+  <details>
+    <summary>Linux (any systemd distribution)</summary>
+    <pre><code>curl -fsSL {{ server }}/install-agent.sh | sudo sh -s -- {{ code }}</code></pre>
+    <p><small>Downloads the agent, checks it, connects it and starts it as a service. <a href="/install-agent.sh" target="_blank">Read the script first</a>.</small></p>
+  </details>
+  {% else %}
+  <details>
+    <summary>Linux (Ubuntu, Debian, RHEL)</summary>
+    <pre><code>sudo pip install "webguild[agent]"
+sudo webguild-agent enroll {{ code }} --server {{ server }}
+sudo webguild-agent install-service</code></pre>
+  </details>
+  {% endif %}
+  <p><small>The agent only sends reports out: it opens no ports and never runs commands from WebGuild. Run <code>webguild-agent once</code> on the machine to see exactly what it sends.</small></p>
+</article>
+{% endif %}
+
+{% if agent.state == "offline" %}
+<article class="flash flash-error">We last heard from this machine {{ agent.last_seen_at|ago }}. It may be off or disconnected, or the agent may have stopped.</article>
+{% endif %}
+
+{% if agent.issues %}
+<section>
+  <h2>Problems</h2>
+  <table><tbody>
+  {% for key, p in agent.issues|dictsort %}
+    <tr><td>{{ m.severity(p.severity) }}</td><td>{{ p.text }}</td></tr>
+  {% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
+
+{% if info.report %}
+{% set r = info.report %}
+<div class="grid">
+  <article>
+    <header><strong>Health</strong></header>
+    <p>CPU {{ r.cpu_percent|round|int }}% · Memory {{ r.memory_percent|round|int }}%</p>
+    <p><small>Running since {{ r.boot_time|when }} ({{ r.boot_time|ago }}). Last report {{ agent.last_seen_at|ago }}.</small></p>
+  </article>
+  <article>
+    <header><strong>Disks</strong></header>
+    {% for d in r.disks %}
+      <p><small>{{ d.mount }}: {{ d.percent|round|int }}% full, {{ (d.total_bytes - d.used_bytes)|size }} free of {{ d.total_bytes|size }}</small>
+      <progress value="{{ d.percent }}" max="100"></progress></p>
+    {% else %}<p><small>No disks reported.</small></p>{% endfor %}
+  </article>
+</div>
+<div class="grid">
+  <article>
+    <header><strong>Services</strong></header>
+    {% for s in r.services if s.name in agent.watch_services %}
+      <p>{% if s.running %}<span class="badge sev-ok">Running</span>{% elif s.running is none %}<span class="badge sev-medium">Not found</span>{% else %}<span class="badge sev-critical">Stopped</span>{% endif %} {{ s.name }}</p>
+    {% else %}<p><small>None watched. Add services in the settings below.</small></p>{% endfor %}
+    {% if r.local_url and agent.local_url %}
+      <p>{% if r.local_url.ok %}<span class="badge sev-ok">OK</span>{% else %}<span class="badge sev-critical">Failing</span>{% endif %}
+         {{ r.local_url.url }} <small>{% if r.local_url.status %}{{ r.local_url.status }}{% endif %}{% if r.local_url.ms is not none %} in {{ r.local_url.ms }} ms{% endif %}{% if r.local_url.error %} {{ r.local_url.error }}{% endif %}</small></p>
+    {% endif %}
+  </article>
+  {% if r.windows %}
+  <article>
+    <header><strong>Windows protection</strong></header>
+    <p>Defender: {% if r.windows.defender_on %}<span class="badge sev-ok">On</span>{% elif r.windows.defender_on is none %}<small>unknown</small>{% else %}<span class="badge sev-critical">Off</span>{% endif %}
+      {% if r.windows.signatures_age_days is not none %}<small>· definitions {{ r.windows.signatures_age_days }} day{{ 's' if r.windows.signatures_age_days != 1 }} old</small>{% endif %}</p>
+    <p>Updates waiting: {% if r.windows.updates_pending is none %}<small>not checked yet</small>{% else %}{{ r.windows.updates_pending }}{% endif %}
+      {% if r.windows.updates_checked_at %}<small>· checked {{ r.windows.updates_checked_at|ago }}</small>{% endif %}</p>
+  </article>
+  {% endif %}
+</div>
+{% endif %}
+
+<section>
+  <h2>Recent alerts</h2>
+  {% if alerts %}
+  <table>
+    <tbody>
+    {% for a in alerts %}
+      <tr>
+        <td>{{ m.severity(a.severity) }}</td>
+        <td>{{ a.subject }}</td>
+        <td><small>{{ a.created_at|ago }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No alerts yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Settings</h2>
+  <form method="post" action="/systems/{{ agent.id }}/settings">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label>Name <input name="name" required maxlength="200" value="{{ agent.name }}"></label>
+    <label>Services or programs to watch (one per line)
+      <textarea name="services" rows="3" placeholder="nginx&#10;mysql&#10;MSSQLSERVER">{{ agent.watch_services|join('\n') }}</textarea>
+      <small>The service name (as in Services on Windows or systemctl on Linux), or a program name.</small>
+    </label>
+    <div class="grid">
+      <label>Check this address from the machine itself (optional)
+        <input name="local_url" maxlength="2048" placeholder="http://localhost:8080/health" value="{{ agent.local_url or '' }}">
+      </label>
+      <label>Warn when a disk is fuller than
+        <select name="disk_percent">{% for p in disk_choices %}<option value="{{ p }}"{% if p == agent.disk_percent %} selected{% endif %}>{{ p }}%</option>{% endfor %}</select>
+      </label>
+    </div>
+    <button type="submit" class="secondary">Save</button>
+  </form>
+  <div class="grid">
+    <form method="post" action="/systems/{{ agent.id }}/code">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" class="secondary outline">{{ 'New install code' if agent.enrolled_at else 'New code' }}</button>
+      <small>To reinstall or move to a new machine. The current install keeps working until the new one connects.</small>
+    </form>
+    <div>
+      <button class="danger" hx-post="/systems/{{ agent.id }}/delete"
+              hx-confirm="Remove {{ agent.name }}? Its agent will stop being able to report.">Remove system</button>
+    </div>
+  </div>
+</section>
+{% endblock %}

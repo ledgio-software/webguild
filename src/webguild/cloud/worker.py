@@ -18,10 +18,20 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
-from webguild.cloud import decisions, summary
+from webguild.cloud import agents, decisions, pulse, summary
 from webguild.cloud.alerts import Mailer, raise_alert
 from webguild.cloud.db import Database
-from webguild.cloud.models import FindingRow, Organization, PublicScan, Scan, Site
+from webguild.cloud.models import (
+    Agent,
+    FindingRow,
+    Heartbeat,
+    HeartbeatPing,
+    Organization,
+    PublicScan,
+    Scan,
+    ServiceStatus,
+    Site,
+)
 from webguild.cloud.plans import get_plan
 from webguild.cloud.settings import CloudSettings
 from webguild.cloud.timefmt import format_duration
@@ -115,8 +125,11 @@ class Worker:
             *(limited(self.run_scan(i)) for i in scan_ids),
             *(public(self.run_public_scan(i)) for i in public_ids),
         )
+        heartbeats = await self.run_heartbeats(utcnow())  # scans may have taken a while
+        systems = await self.run_agents(utcnow())
         await self._housekeeping(now)
-        return {"uptime": len(uptime_ids), "scans": len(scan_ids), "public": len(public_ids)}
+        return {"uptime": len(uptime_ids), "scans": len(scan_ids), "public": len(public_ids),
+                "heartbeat_alerts": heartbeats, "system_alerts": systems}
 
     async def _claim_due(
         self, column: InstrumentedAttribute[datetime], now: datetime, lease: timedelta, limit: int
@@ -174,6 +187,148 @@ class Worker:
             await s.commit()
         async with self.db.session() as s:
             await summary.send_due(s, self.mailer, self.settings, now)
+
+    # ------------------------------------------------------------------ systems (agents)
+
+    async def run_agents(self, now: datetime) -> int:
+        """New reports and silent systems: work out state and problems; alert on changes."""
+        sent = 0
+        async with self.db.session() as s:
+            web = await s.get(ServiceStatus, pulse.WEB)
+            rows = (await s.execute(
+                select(Agent).where(
+                    Agent.dirty.is_(True)
+                    | ((Agent.state == "online")
+                       & (Agent.last_seen_at <= now - agents.OFFLINE_AFTER)))
+                .limit(500))).scalars().all()
+            for agent in rows:
+                old_state, old_reports = agent.state, agent.reports
+                new_state = agents.target_state(agent, now, web)
+                if new_state is None:
+                    continue  # our own outage: decide later
+                values: dict[str, Any] = {"state": new_state, "dirty": False}
+                lines: list[tuple[str, str]] = []  # (severity, text)
+                if agent.dirty:
+                    found = agents.problems(agent)
+                    old = agent.issues or {}
+                    lines += [(p.severity, p.text) for k, p in found.items() if k not in old]
+                    lines += [("info", f"Fixed: {old[k]['text']}") for k in old
+                              if k not in found]
+                    values["issues"] = {k: p.as_json() for k, p in found.items()}
+                    booted = agents.boot_time(agent)
+                    if booted is not None:
+                        restarted = agent.boot_time is not None \
+                            and booted > agent.boot_time + timedelta(minutes=1)
+                        if restarted:
+                            lines.append(("medium", f"The machine restarted at "
+                                                    f"{booted:%d %b %H:%M} UTC."))
+                        values["boot_time"] = booted
+                res = await s.execute(
+                    update(Agent)
+                    .where(Agent.id == agent.id, Agent.state == old_state,
+                           Agent.reports == old_reports)
+                    .values(**values)
+                    .execution_options(synchronize_session=False))
+                await s.commit()
+                if res.rowcount != 1:  # type: ignore[attr-defined]
+                    continue  # another worker did it, or a newer report came in
+                await s.refresh(agent)
+                if await self._agent_alert(s, agent, old_state, new_state, lines):
+                    sent += 1
+        return sent
+
+    async def _agent_alert(self, s: Any, agent: Agent, old: str, new: str,
+                           lines: list[tuple[str, str]]) -> bool:
+        if new == "offline" and old != "offline":
+            seen = (agent.last_seen_at.strftime("%d %b %H:%M UTC") if agent.last_seen_at
+                    else "never")
+            await raise_alert(
+                s, self.mailer, self.settings, agent=agent, kind="offline", severity="high",
+                subject=f"{agent.name} stopped reporting",
+                body=(f"We last heard from {agent.name} at {seen}. The machine may be off, "
+                      "disconnected from the internet, or the WebGuild Agent may have "
+                      "stopped."))
+            return True
+        if new == "online" and old == "offline":
+            lines.insert(0, ("info", f"{agent.name} is reporting again."))
+        if not lines:
+            return False
+        order = ["info", "low", "medium", "high", "critical"]
+        worst = max((sev for sev, _ in lines), key=order.index)
+        problems = [text for sev, text in lines if sev != "info"]
+        if problems:
+            subject = (f"{agent.name}: {problems[0]}" if len(problems) == 1
+                       else f"{agent.name}: {len(problems)} new problems")
+        else:
+            subject = f"{agent.name}: {lines[0][1]}"
+        await raise_alert(
+            s, self.mailer, self.settings, agent=agent,
+            kind="system" if problems else "recovered", severity=worst,
+            subject=subject[:250], body="\n".join(f"- {text}" for _, text in lines))
+        return True
+
+    # ------------------------------------------------------------------ heartbeats
+
+    async def run_heartbeats(self, now: datetime) -> int:
+        """Work out each changed or overdue heartbeat's state; alert on changes."""
+        sent = 0
+        async with self.db.session() as s:
+            web = await s.get(ServiceStatus, pulse.WEB)
+            rows = (await s.execute(
+                select(Heartbeat).where(Heartbeat.paused.is_(False)).where(
+                    (Heartbeat.dirty.is_(True))
+                    | ((Heartbeat.state == "up") & (Heartbeat.next_due_at <= now)))
+                .limit(500))).scalars().all()
+            for hb in rows:
+                old, pings = hb.state, hb.pings
+                new = pulse.target_state(hb, now, web)
+                if new is None:
+                    continue  # our own outage: decide later
+                # Optimistic claim: only one worker records (and alerts) a given change.
+                res = await s.execute(
+                    update(Heartbeat)
+                    .where(Heartbeat.id == hb.id, Heartbeat.state == old,
+                           Heartbeat.pings == pings)
+                    .values(state=new, dirty=False)
+                    .execution_options(synchronize_session=False))
+                await s.commit()
+                if res.rowcount != 1:  # type: ignore[attr-defined]
+                    continue
+                await s.refresh(hb)
+                if await self._heartbeat_alert(s, hb, old, new):
+                    sent += 1
+        return sent
+
+    async def _heartbeat_alert(self, s: Any, hb: Heartbeat, old: str, new: str) -> bool:
+        every = pulse.label(hb.period_seconds)
+        if new == "late" and old != "late":
+            last = hb.last_ping_at.strftime("%d %b %H:%M UTC") if hb.last_ping_at else "never"
+            await raise_alert(
+                s, self.mailer, self.settings, heartbeat=hb, kind="late", severity="high",
+                subject=f"{hb.name} did not check in",
+                body=(f"{hb.name} should check in every {every}, with "
+                      f"{pulse.label(hb.grace_seconds)} to spare. The last check-in was at "
+                      f"{last}. The job may have stopped, failed silently, or its server "
+                      "may be down."))
+            return True
+        if new == "failed" and old != "failed":
+            message = (await s.execute(
+                select(HeartbeatPing.message).where(HeartbeatPing.heartbeat_id == hb.id,
+                                                    HeartbeatPing.kind == "fail")
+                .order_by(HeartbeatPing.at.desc()).limit(1))).scalar_one_or_none()
+            await raise_alert(
+                s, self.mailer, self.settings, heartbeat=hb, kind="failed", severity="high",
+                subject=f"{hb.name} reported a failure",
+                body=f"{hb.name} checked in and reported that it failed."
+                     + (f"\n\nIts message:\n{message}" if message else ""))
+            return True
+        if new == "up" and old in ("late", "failed"):
+            await raise_alert(
+                s, self.mailer, self.settings, heartbeat=hb, kind="recovered", severity="info",
+                subject=f"{hb.name} is working again",
+                body=f"{hb.name} checked in successfully.")
+            return True
+        return False
 
     # ------------------------------------------------------------------ uptime
 

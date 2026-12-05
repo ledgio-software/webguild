@@ -26,6 +26,31 @@ webguild scan --fail-on high                      # exit code 1 on high/critical
 webguild checks                                   # list all checks
 ```
 
+**Pulse** (heartbeats for backups and cron jobs; the URL comes from the dashboard):
+
+```powershell
+webguild pulse run https://.../v1/ping/TOKEN -- ./backup.sh   # report start, success or failure
+webguild pulse ping https://.../v1/ping/TOKEN [--fail -m "note"]
+```
+
+**Agent** (servers and computers; `pip install "webguild[agent]"`, the code comes from
+Systems → Add system in the dashboard):
+
+```powershell
+webguild-agent enroll ABCD-2345 --server https://your-webguild   # connect this machine
+webguild-agent install-service                                   # run at start-up (admin/root)
+webguild-agent once                                              # print exactly what we send
+webguild-agent status | run | tray | uninstall
+```
+
+For web apps (FastAPI, Flask, Django), `webguild.pulse` has middleware that checks in every
+5 minutes with request and error counts, and reports a failure when most requests fail:
+`app.add_middleware(PulseASGI, url=...)`, `PulseWSGI(app.wsgi_app, url)`, or
+`webguild.pulse.DjangoPulseMiddleware` with `WEBGUILD_PULSE_URL` in settings.
+
+In Python: `from webguild.pulse import monitor` and `with monitor(url): run_backup()`.
+Reporting never breaks the job: network errors are retried, then logged and ignored.
+
 Exit codes: `0` OK, `1` findings at or above `--fail-on`, `2` usage or config error.
 
 ## Checks
@@ -91,6 +116,7 @@ Settings come from `WEBGUILD_*` environment variables or a `.env` file:
 | `WEBGUILD_AUTO_MIGRATE` | `true` | Migrate on start. **Set `false` in production** and run `migrate` per deploy |
 | `WEBGUILD_PUBLIC_SCANS_PER_HOUR` | `10` | Public scans per visitor IP |
 | `WEBGUILD_ALLOW_PRIVATE_ADDRESSES` | `false` | Development only: let the cloud check `localhost` and private networks |
+| `WEBGUILD_AGENT_DOWNLOADS` | — | Folder with the built agent installers (see `packaging/`); enables the download links and `/install-agent.sh` |
 
 How it works:
 
@@ -152,6 +178,46 @@ How it works:
   out). They are drafts until reviewed by a lawyer; set `WEBGUILD_LEGAL_DRAFT=false` then.
   Also set `WEBGUILD_COMPANY_NAME` and `WEBGUILD_SUPPORT_EMAIL`.
 
+- **Pulse heartbeats** (`cloud/pulse.py`, `/heartbeats`). Each scheduled job gets a secret
+  URL: `/v1/ping/TOKEN` on success, `/fail` (a POST body becomes the message), `/start` to
+  time runs. GET, POST and HEAD all work; answers are plain text; 60 check-ins a minute per
+  job. The web app only records check-ins; the worker decides the state (new, up, late,
+  failed) and alerts on changes. **Our outage is not their outage:** the web app records that
+  it is up every 30 seconds, and a job is only called late if we were up when its check-in
+  was due (otherwise it gets a full grace period after we come back). 3 / 20 / 100 per plan.
+  Only the newest 50 check-ins are kept; no IP addresses.
+
+- **Systems: the WebGuild Agent** (`agent/` on the machine, `cloud/agents.py` in the
+  cloud, `/systems`). "Add system" gives a one-time code (1 hour, single use, stored
+  hashed); the agent swaps it for its own token (stored hashed; removing the system revokes
+  it). Every 60 seconds it sends CPU, memory, disks, the boot time, the services the
+  customer chose to watch, one local address (checked from the machine itself) and, on
+  Windows, Microsoft Defender and pending updates. The worker alerts when a system stops
+  reporting (with the same our-outage rule as Pulse), a disk passes the chosen level, a
+  watched service stops, the local address fails, Defender is off, updates are waiting, or
+  the machine restarted; problems that clear are reported as fixed, in the same email.
+  1 / 5 / 25 systems per plan.
+  **Fixed safety rules:** outbound HTTPS only (no open ports); the cloud sends settings as
+  data and can never make the agent run a command; reports hold numbers, names and yes/no
+  answers, never file contents, pages or logs; `webguild-agent once` shows exactly what is
+  sent. On Linux it runs as its own `webguild-agent` user under systemd hardening. On
+  Windows it is a start-up task running as the limited LOCAL SERVICE account, with no time
+  limit and automatic restarts; the token folder is readable only by that account and
+  administrators. Removed from the dashboard, it exits with code 3 and is not restarted.
+  A secret-free `status.json` feeds `webguild-agent status` and the tray icon (green /
+  amber / red, "Open dashboard").
+- **Agent installers** (`packaging/`, built by `.github/workflows/agent.yml`):
+  `build_agent.py` makes stand-alone programs with PyInstaller (no Python needed on the
+  machine); `windows/webguild-agent.iss` is the Inno Setup installer, which asks for the
+  code (or `/VERYSILENT /CODE=... /SERVER=...` for many machines) and adds the tray icon;
+  `linux/nfpm.yaml` makes .deb and .rpm packages. Put the built files in the folder named
+  by `WEBGUILD_AGENT_DOWNLOADS`: the dashboard then offers the Windows installer, and Linux
+  installs with `curl -fsSL https://<server>/install-agent.sh | sudo sh -s -- CODE` (the
+  script checks the SHA-256 of what it downloads).
+  Before the public release: a code-signing certificate for Windows (SmartScreen), and
+  testing the Windows service and Linux packages on real machines. Later: macOS, automatic
+  signed updates.
+
 Not yet: billing (Paystack), WhatsApp and webhook alerts, PDF reports.
 
 ## Layout
@@ -161,6 +227,8 @@ src/webguild/
 ├── core/       # shared by scanner, agent and cloud: models, config, plain-language catalog
 ├── scanner/    # network access, per-site context, engine, checks/
 ├── cli/        # `webguild` command (Typer + Rich)
+├── agent/      # `webguild-agent`: runs on customer machines, reports to the cloud
+├── pulse.py    # monitor() helper for scheduled jobs
 └── cloud/      # FastAPI app, models, worker, alerts, plans, web/ (templates, static)
 tests/          # pytest; fake network, no internet needed (tests/cloud for the cloud)
 ```

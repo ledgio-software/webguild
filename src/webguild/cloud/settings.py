@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -60,6 +61,11 @@ class CloudSettings(BaseSettings):
     # Never true in production: lets the cloud fetch private addresses (localhost, 10.x, ...),
     # e.g. to monitor a test site on your own machine during development.
     allow_private_addresses: bool = False
+
+    # Folder with the built agent programs (see packaging/): webguild-agent-linux-x86_64,
+    # webguild-agent-linux-aarch64 (each with a .sha256 file) and WebGuildAgentSetup.exe.
+    # When set, the dashboard offers the installers and /install-agent.sh works.
+    agent_downloads: Path | None = None
 
     def scanner_config(self) -> ScannerConfig:
         return ScannerConfig(public_only=not self.allow_private_addresses)

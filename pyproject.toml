@@ -38,11 +38,14 @@ cloud = [
     "aiosmtplib>=3.0",
     "email-validator>=2.2",
 ]
+agent = ["psutil>=6"]   # the WebGuild Agent for servers and computers
+tray = ["psutil>=6", "pystray>=0.19", "pillow>=11"]  # the agent's status icon
 dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8"]
 
 [project.scripts]
 webguild = "webguild.cli.main:app"
 webguild-cloud = "webguild.cloud.cli:app"
+webguild-agent = "webguild.agent.main:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/webguild"]

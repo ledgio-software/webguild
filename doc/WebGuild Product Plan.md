@@ -15,6 +15,16 @@ It works like security for a building:
 
 If the guard or a sensor goes quiet, that is an alert in itself. Silence is never treated as "all fine".
 
+### Scope: websites, apps and systems
+
+*Decided Dec 5, 2026.* WebGuild is not for websites alone. It watches three kinds of things, and new features, data models and wording must work for all three:
+
+| Kind | Examples | How we watch it |
+|---|---|---|
+| **Websites** | Company sites, shops, WordPress | Cloud uptime checks and security scans |
+| **Apps** | Web apps, APIs, mobile app backends, scheduled jobs | API and endpoint checks from the cloud, Pulse heartbeats and middleware inside the app |
+| **Systems** | Servers, office computers, VPS, cloud machines | The WebGuild Agent: health, services, Windows Defender and updates, local checks |
+
 Almost everything is written in **Python**, so one person can build and maintain it, and the same check code runs in our cloud and inside the agent.
 
 ## Who it is for

@@ -11,6 +11,7 @@ from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from webguild.cloud import agents, pulse
 from webguild.cloud.plans import get_plan
 from webguild.cloud.security import ANON_CSRF_COOKIE, new_token
 from webguild.cloud.timefmt import format_duration
@@ -39,6 +40,8 @@ def when(value: datetime | None) -> str:
 
 templates.env.filters["ago"] = ago
 templates.env.filters["when"] = when
+templates.env.filters["pulse_label"] = pulse.label
+templates.env.filters["size"] = agents.size
 
 
 def _secure(request: Request) -> bool:

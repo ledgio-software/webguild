@@ -15,9 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import webguild
 from webguild.cloud import audit
 from webguild.cloud.models import (
+    Agent,
     Alert,
     AuditLog,
     FindingRow,
+    Heartbeat,
+    HeartbeatPing,
     Invite,
     Organization,
     Scan,
@@ -41,6 +44,14 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
     findings = (await db.execute(owned(FindingRow, org.id))).scalars().all()
     alerts = (await db.execute(owned(Alert, org.id).order_by(Alert.created_at))).scalars().all()
     invites = (await db.execute(owned(Invite, org.id))).scalars().all()
+    systems = (await db.execute(owned(Agent, org.id).order_by(Agent.name))).scalars().all()
+    beats = (await db.execute(owned(Heartbeat, org.id).order_by(Heartbeat.name))).scalars().all()
+    pings = (await db.execute(
+        owned(HeartbeatPing, org.id).order_by(HeartbeatPing.at))).scalars().all()
+    by_beat: dict[str, list[dict[str, Any]]] = {}
+    for p in pings:
+        by_beat.setdefault(p.heartbeat_id, []).append(
+            {"at": _when(p.at), "kind": p.kind, "message": p.message})
 
     by_scan: dict[str, list[dict[str, Any]]] = {}
     for f in findings:
@@ -79,8 +90,24 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
             "worst": sc.worst, "counts": sc.counts, "error": sc.error,
             "checks": sc.checks, "findings": by_scan.get(sc.id, []),
         } for sc in scans],
+        "systems": [{  # no tokens or enrolment codes
+            "id": a.id, "name": a.name, "created_at": _when(a.created_at),
+            "enrolled_at": _when(a.enrolled_at), "hostname": a.hostname, "os": a.os,
+            "os_version": a.os_version, "agent_version": a.agent_version,
+            "last_report_at": _when(a.last_seen_at), "state": a.state,
+            "watch_services": a.watch_services, "local_url": a.local_url,
+            "disk_percent": a.disk_percent, "problems": a.issues, "latest_report": a.report,
+        } for a in systems],
+        "heartbeats": [{  # no check-in URL: it is a credential
+            "id": h.id, "name": h.name, "created_at": _when(h.created_at),
+            "period_seconds": h.period_seconds, "grace_seconds": h.grace_seconds,
+            "paused": h.paused, "state": h.state, "last_check_in_at": _when(h.last_ping_at),
+            "recent_check_ins": by_beat.get(h.id, []),
+        } for h in beats],
         "alerts": [{
-            "site_id": a.site_id, "kind": a.kind, "severity": a.severity,
+            "site_id": a.site_id, "heartbeat_id": a.heartbeat_id, "system_id": a.agent_id,
+            "kind": a.kind,
+            "severity": a.severity,
             "subject": a.subject, "body": a.body, "created_at": _when(a.created_at),
             "sent_at": _when(a.sent_at), "suppressed": a.suppressed,
         } for a in alerts],

@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}Heartbeats{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Heartbeats</h1>
+  <p>Know when a backup, cron job or scheduled task stops running. Each job gets a secret URL to call when it finishes; if the call doesn't come on time, we email you.
+     {{ beats|length }} of {{ plan.max_heartbeats }} on the {{ plan.label }} plan.</p>
+</hgroup>
+
+{% if beats %}
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Job</th><th>Status</th><th>Runs every</th><th>Last check-in</th></tr></thead>
+  <tbody>
+  {% for hb in beats %}
+    <tr>
+      <td><a href="/heartbeats/{{ hb.id }}"><strong>{{ hb.name }}</strong></a></td>
+      <td>{{ m.pulse_state(hb) }}</td>
+      <td><small>{{ hb.period_seconds|pulse_label }}</small></td>
+      <td><small>{{ hb.last_ping_at|ago if hb.last_ping_at else 'Never' }}</small></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>No heartbeats yet. Add your first scheduled job below.</p>
+{% endif %}
+
+{% if can_add or add_error %}
+<article>
+  <h2>Add a heartbeat</h2>
+  {% if add_error %}<p class="error" role="alert">{{ add_error }}</p>{% endif %}
+  {% if not current.user.email_verified_at %}
+  <p>Confirm your email first (see the message above), then add your job here.</p>
+  {% elif can_add %}
+  <form method="post" action="/heartbeats">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="grid">
+      <label>Name
+        <input name="name" required maxlength="200" placeholder="Nightly backup" value="{{ form.name or '' }}">
+      </label>
+      <label>The job runs every
+        <select name="period">
+          {% for label in periods %}<option{% if label == (form.period or '1 day') %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Alert me if it is late by more than
+        <select name="grace">
+          {% for label in graces %}<option{% if label == (form.grace or '1 hour') %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <button type="submit">Add heartbeat</button>
+  </form>
+  {% endif %}
+</article>
+{% else %}
+<p><small>You are using all the heartbeats on the {{ plan.label }} plan.</small></p>
+{% endif %}
+{% endblock %}

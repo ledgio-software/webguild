@@ -8,3 +8,19 @@
   {%- elif site.is_up -%}<span class="badge sev-ok">Up</span>
   {%- else -%}<span class="badge sev-critical">Down</span>{%- endif -%}
 {%- endmacro %}
+
+{% macro pulse_state(hb) -%}
+  {%- if hb.paused -%}<span class="badge sev-info">Paused</span>
+  {%- elif hb.state == "up" -%}<span class="badge sev-ok">Up</span>
+  {%- elif hb.state == "late" -%}<span class="badge sev-critical">Late</span>
+  {%- elif hb.state == "failed" -%}<span class="badge sev-critical">Failed</span>
+  {%- else -%}<span class="badge sev-info">Waiting for first check-in</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro system_state(a) -%}
+  {%- if a.state == "online" and a.issues -%}<span class="badge sev-high">Problems</span>
+  {%- elif a.state == "online" -%}<span class="badge sev-ok">Online</span>
+  {%- elif a.state == "offline" -%}<span class="badge sev-critical">Offline</span>
+  {%- elif a.enrolled_at -%}<span class="badge sev-info">Connecting…</span>
+  {%- else -%}<span class="badge sev-info">Not installed yet</span>{%- endif -%}
+{%- endmacro %}

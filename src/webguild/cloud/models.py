@@ -249,6 +249,107 @@ class FindingDecision(Base):
     decided_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class Heartbeat(Base):
+    """A scheduled job that checks in by calling its secret URL (Pulse).
+
+    The token in the URL is the only credential: it can record a check-in and nothing else,
+    so it is stored as-is to show the URL again. A ping marks the row dirty; the worker
+    works out the state and sends alerts (see worker.run_heartbeats).
+    """
+
+    __tablename__ = "heartbeats"
+    __table_args__ = (Index("ix_heartbeats_due", "next_due_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    period_seconds: Mapped[int] = mapped_column(Integer)  # how often the job runs
+    grace_seconds: Mapped[int] = mapped_column(Integer)   # how late it may be
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    last_ping_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_ping_kind: Mapped[str | None] = mapped_column(String(10), nullable=True)  # ok|fail|start
+    last_start_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    next_due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    pings: Mapped[int] = mapped_column(Integer, default=0)
+    dirty: Mapped[bool] = mapped_column(Boolean, default=False)  # pinged since last look
+    state: Mapped[str] = mapped_column(String(10), default="new")  # new|up|late|failed
+
+
+class HeartbeatPing(Base):
+    """Recent check-ins, for the detail page. Only the newest 50 are kept per heartbeat.
+    No IP addresses: just when, what kind, and the first part of any message sent."""
+
+    __tablename__ = "heartbeat_pings"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    heartbeat_id: Mapped[str] = mapped_column(ForeignKey("heartbeats.id", ondelete="CASCADE"),
+                                              index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    kind: Mapped[str] = mapped_column(String(10))
+    message: Mapped[str] = mapped_column(Text, default="")
+
+
+class Agent(Base):
+    """A server or computer running the WebGuild Agent (a "system" in the dashboard).
+
+    Made by "Add system", with a one-time enrolment code (stored hashed, valid 1 hour). The
+    agent swaps the code for its own token (stored hashed); deleting the row revokes it.
+    The web app stores each report and marks the row dirty; the worker works out problems
+    and online/offline state, and sends alerts (see worker.run_agents).
+    """
+
+    __tablename__ = "agents"
+    __table_args__ = (Index("ix_agents_last_seen", "last_seen_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    enroll_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    enroll_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    enrolled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    # What the customer chose to watch (sent to the agent as data, never as commands).
+    watch_services: Mapped[list[str]] = mapped_column(JSON, default=list)
+    local_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    disk_percent: Mapped[int] = mapped_column(Integer, default=90)
+
+    hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    os: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    os_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    agent_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # the latest one
+    reports: Mapped[int] = mapped_column(Integer, default=0)
+    dirty: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Decided by the worker.
+    state: Mapped[str] = mapped_column(String(10), default="new")  # new|online|offline
+    issues: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # key -> problem
+    boot_time: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class ServiceStatus(Base):
+    """Our own health: the web app records that it is up, so the worker never blames a
+    customer's job for a check-in our servers could not receive."""
+
+    __tablename__ = "service_status"
+
+    name: Mapped[str] = mapped_column(String(20), primary_key=True)
+    up_since: Mapped[datetime] = mapped_column(UTCDateTime)
+    last_seen: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class Alert(Base):
     __tablename__ = "alerts"
 
@@ -257,7 +358,11 @@ class Alert(Base):
                                         index=True)
     site_id: Mapped[str | None] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"),
                                                 nullable=True, index=True)
-    kind: Mapped[str] = mapped_column(String(20))  # down|up|findings
+    heartbeat_id: Mapped[str | None] = mapped_column(
+        ForeignKey("heartbeats.id", ondelete="CASCADE"), nullable=True, index=True)
+    agent_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agents.id", ondelete="CASCADE"), nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # down|up|findings|late|failed|recovered
     severity: Mapped[str] = mapped_column(String(10))
     subject: Mapped[str] = mapped_column(String(300))
     body: Mapped[str] = mapped_column(Text)

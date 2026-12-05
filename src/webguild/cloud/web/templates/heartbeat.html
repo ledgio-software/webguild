@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ hb.name }}{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>{{ hb.name }} {{ m.pulse_state(hb) }}</h1>
+  <p>Runs every {{ period }}. We alert you if it is more than {{ grace }} late, or if it reports a failure.</p>
+</hgroup>
+
+<div class="grid">
+  <article>
+    <header><strong>Status</strong></header>
+    {% if hb.paused %}
+      <p>Paused: check-ins are recorded, but nothing is checked or alerted.</p>
+    {% elif hb.state == "new" %}
+      <p>Waiting for the first check-in. Nothing is checked until it arrives.</p>
+    {% elif hb.state == "failed" %}
+      <p class="error">The last check-in reported a failure ({{ hb.last_ping_at|ago }}).</p>
+    {% elif hb.state == "late" %}
+      <p class="error">Late. The last check-in was {{ hb.last_ping_at|ago }}.</p>
+    {% else %}
+      <p>Working. The last check-in was {{ hb.last_ping_at|ago }}.</p>
+    {% endif %}
+    {% if hb.next_due_at and not hb.paused %}<p><small>Alert if nothing arrives by {{ hb.next_due_at|when }}.</small></p>{% endif %}
+    {% if hb.last_duration_ms is not none %}<p><small>The last run took {{ (hb.last_duration_ms / 1000)|round(1) }} seconds.</small></p>{% endif %}
+    {% if hb.last_start_at %}<p><small>Running now: started {{ hb.last_start_at|ago }}.</small></p>{% endif %}
+  </article>
+  <article>
+    <header><strong>Check-in URL</strong></header>
+    <p><code class="pulse-url">{{ url }}</code></p>
+    <p><small>Keep it secret: anyone with this URL can check in for this job. Add <code>/fail</code> to report a failure, or call <code>/start</code> first to time each run.</small></p>
+  </article>
+</div>
+
+<section>
+  <h2>Connect your job</h2>
+  <details open>
+    <summary>Linux or macOS (cron)</summary>
+    <pre><code>0 2 * * * /path/to/backup.sh &amp;&amp; curl -fsS -m 10 --retry 5 -o /dev/null {{ url }} || curl -fsS -m 10 --retry 5 -o /dev/null {{ url }}/fail</code></pre>
+  </details>
+  <details>
+    <summary>Windows (PowerShell, Task Scheduler)</summary>
+    <pre><code>try {
+    &amp; C:\scripts\backup.ps1
+    Invoke-RestMethod -Uri "{{ url }}" -TimeoutSec 10
+} catch {
+    Invoke-RestMethod -Uri "{{ url }}/fail" -Method Post -Body $_.ToString() -TimeoutSec 10
+}</code></pre>
+  </details>
+  <details>
+    <summary>Any command, with the WebGuild tool</summary>
+    <pre><code>webguild pulse run {{ url }} -- /path/to/backup.sh</code></pre>
+    <p><small>Reports the start, success or failure (with the end of the output) and how long it took. Install with <code>pip install webguild</code>.</small></p>
+  </details>
+  <details>
+    <summary>Python</summary>
+    <pre><code>from webguild.pulse import monitor
+
+with monitor("{{ url }}"):
+    run_backup()   # an exception reports a failure</code></pre>
+  </details>
+  <details>
+    <summary>Python web app (FastAPI, Flask, Django)</summary>
+    <p><small>Proves your app is really running: every 5 minutes it checks in with how many requests it served and how many failed, and reports a failure when most requests fail. Set this heartbeat to run every 5 minutes.</small></p>
+    <pre><code># FastAPI / Starlette
+from webguild.pulse import PulseASGI
+app.add_middleware(PulseASGI, url="{{ url }}")
+
+# Flask
+from webguild.pulse import PulseWSGI
+app.wsgi_app = PulseWSGI(app.wsgi_app, "{{ url }}")
+
+# Django: settings.py
+WEBGUILD_PULSE_URL = "{{ url }}"
+MIDDLEWARE = ["webguild.pulse.DjangoPulseMiddleware", *MIDDLEWARE]</code></pre>
+  </details>
+</section>
+
+<section>
+  <h2>Recent check-ins</h2>
+  {% if pings %}
+  <table>
+    <tbody>
+    {% for p in pings %}
+      <tr>
+        <td>{% if p.kind == "fail" %}<span class="badge sev-critical">Failed</span>{% elif p.kind == "start" %}<span class="badge sev-info">Started</span>{% else %}<span class="badge sev-ok">OK</span>{% endif %}</td>
+        <td><small>{{ p.at|when }} ({{ p.at|ago }})</small></td>
+        <td>{% if p.message %}<small class="ping-message">{{ p.message }}</small>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No check-ins yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Recent alerts</h2>
+  {% if alerts %}
+  <table>
+    <tbody>
+    {% for a in alerts %}
+      <tr>
+        <td>{{ m.severity(a.severity) }}</td>
+        <td>{{ a.subject }}{% if a.suppressed %} <small class="muted">(paused, not sent)</small>{% endif %}</td>
+        <td><small>{{ a.created_at|ago }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No alerts yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Settings</h2>
+  <form method="post" action="/heartbeats/{{ hb.id }}/edit">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="grid">
+      <label>Name <input name="name" required maxlength="200" value="{{ hb.name }}"></label>
+      <label>Runs every
+        <select name="period">{% for label in periods %}<option{% if label == period %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      </label>
+      <label>Late by more than
+        <select name="grace">{% for label in graces %}<option{% if label == grace %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      </label>
+    </div>
+    <button type="submit" class="secondary">Save</button>
+  </form>
+  <div class="grid">
+    <form method="post" action="/heartbeats/{{ hb.id }}/pause">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" class="secondary outline">{{ 'Resume' if hb.paused else 'Pause' }}</button>
+    </form>
+    <div>
+      <button class="secondary outline" hx-post="/heartbeats/{{ hb.id }}/new-url"
+              hx-confirm="Make a new URL? The current one stops working straight away.">New URL</button>
+    </div>
+    <div>
+      <button class="danger" hx-post="/heartbeats/{{ hb.id }}/delete"
+              hx-confirm="Delete {{ hb.name }} and its history?">Delete</button>
+    </div>
+  </div>
+</section>
+{% endblock %}

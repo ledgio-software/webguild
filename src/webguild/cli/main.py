@@ -168,5 +168,69 @@ def checks() -> None:
     console.print(table)
 
 
+pulse_app = typer.Typer(help="Report scheduled jobs to WebGuild Pulse.", no_args_is_help=True)
+app.add_typer(pulse_app, name="pulse")
+
+
+@pulse_app.command("run", context_settings={"allow_interspersed_args": False})
+def pulse_run(
+    url: Annotated[str, typer.Argument(help="The heartbeat's check-in URL.")],
+    command: Annotated[list[str], typer.Argument(help="The job to run, after --.")],
+) -> None:
+    """Run a command and report its start, success or failure (with the end of its output).
+
+    Example: webguild pulse run https://.../v1/ping/abc -- /path/to/backup.sh
+    """
+    import subprocess
+    from collections import deque
+
+    from webguild.pulse import Pulse
+
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        err.print("Give the command to run after --.")
+        raise typer.Exit(EXIT_USAGE)
+    pulse = Pulse(url)
+    pulse.start()
+    tail: deque[str] = deque(maxlen=200)
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - the user's own command, by design
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="replace", bufsize=1)
+    except OSError as exc:
+        pulse.fail(f"could not start {command[0]}: {exc}")
+        err.print(f"[red]Could not start {command[0]}:[/] {exc}")
+        raise typer.Exit(127) from exc
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)  # pass the job's output through
+        tail.append(line)
+    code = proc.wait()
+    output = "".join(tail)
+    if code == 0:
+        pulse.ok(output)
+    else:
+        pulse.fail(f"exit code {code}\n{output}")
+    raise typer.Exit(code)
+
+
+@pulse_app.command("ping")
+def pulse_ping(
+    url: Annotated[str, typer.Argument(help="The heartbeat's check-in URL.")],
+    fail: Annotated[bool, typer.Option("--fail", help="Report a failure.")] = False,
+    message: Annotated[str, typer.Option("--message", "-m", help="A short note.")] = "",
+) -> None:
+    """Check in once (success, or a failure with --fail)."""
+    from webguild.pulse import Pulse
+
+    pulse = Pulse(url)
+    sent = pulse.fail(message) if fail else pulse.ok(message)
+    if not sent:
+        err.print("[red]The check-in did not reach WebGuild.[/]")
+        raise typer.Exit(1)
+    console.print("Checked in.")
+
+
 if __name__ == "__main__":
     app()

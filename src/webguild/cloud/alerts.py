@@ -11,7 +11,7 @@ import aiosmtplib
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from webguild.cloud.models import Alert, Site, User
+from webguild.cloud.models import Agent, Alert, Heartbeat, Site, User
 from webguild.cloud.settings import CloudSettings
 from webguild.core.models import utcnow
 
@@ -78,25 +78,38 @@ async def raise_alert(
     mailer: Mailer,
     settings: CloudSettings,
     *,
-    site: Site,
     kind: str,
     severity: str,
     subject: str,
     body: str,
+    site: Site | None = None,
+    heartbeat: Heartbeat | None = None,
+    agent: Agent | None = None,
 ) -> Alert:
-    """Record an alert and email it, unless the site is in a maintenance pause."""
+    """Record an alert about a site, heartbeat or system and email it, unless paused."""
     now = utcnow()
-    alert = Alert(org_id=site.org_id, site_id=site.id, kind=kind, severity=severity,
-                  subject=subject, body=body, suppressed=site.is_paused(now))
+    base = settings.base_url.rstrip("/")
+    if site is not None:
+        org_id, paused, link = site.org_id, site.is_paused(now), f"{base}/sites/{site.id}"
+    elif heartbeat is not None:
+        org_id, paused = heartbeat.org_id, heartbeat.paused
+        link = f"{base}/heartbeats/{heartbeat.id}"
+    elif agent is not None:
+        org_id, paused, link = agent.org_id, False, f"{base}/systems/{agent.id}"
+    else:
+        raise ValueError("an alert needs a site, a heartbeat or a system")
+    alert = Alert(org_id=org_id, site_id=site.id if site else None,
+                  heartbeat_id=heartbeat.id if heartbeat else None,
+                  agent_id=agent.id if agent else None, kind=kind,
+                  severity=severity, subject=subject, body=body, suppressed=paused)
     db.add(alert)
     await db.flush()
 
     if not alert.suppressed:
         recipients = (await db.execute(
-            select(User.email).where(User.org_id == site.org_id,
+            select(User.email).where(User.org_id == org_id,
                                      User.email_verified_at.is_not(None))
         )).scalars().all()  # never email an address nobody has confirmed
-        link = f"{settings.base_url.rstrip('/')}/sites/{site.id}"
         errors = []
         for to in recipients:
             try:
