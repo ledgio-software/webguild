@@ -1,3 +1,4 @@
 * text=auto eol=lf
-*.pdf binary# Shell scripts run on Linux: always LF, even when checked out on Windows.
+*.pdf binary
+# Shell scripts run on Linux: always LF, even when checked out on Windows.
 *.sh text eol=lf
