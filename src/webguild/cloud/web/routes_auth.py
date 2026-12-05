@@ -8,9 +8,11 @@ from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request, Response
 from sqlalchemy import select
 
-from webguild.cloud import accounts
+from webguild.cloud import accounts, twofactor
 from webguild.cloud.models import Organization, User
 from webguild.cloud.security import (
+    MFA_COOKIE,
+    MFA_WINDOW,
     SESSION_COOKIE,
     create_session,
     end_all_sessions,
@@ -30,10 +32,11 @@ EXPIRED_LINK = "This link has expired or was already used."
 
 
 def _login_response(
-    request: Request, token: str, *, flash: str | None = None, kind: str = "success"
+    request: Request, token: str, *, flash: str | None = None, kind: str = "success",
+    to: str = "/sites",
 ) -> Response:
     settings = app_state(request).settings
-    response = redirect(request, "/sites", flash=flash, kind=kind)
+    response = redirect(request, to, flash=flash, kind=kind)
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax",
                         secure=settings.secure_cookies, max_age=settings.session_days * 86400)
     return response
@@ -135,8 +138,23 @@ async def login(
     limiter.succeeded(*keys)
     if new_hash:
         user.password_hash = new_hash
-    token = await create_session(db, user, app_state(request).settings.session_days)
-    return _login_response(request, token)
+    return await _start_login(request, db, user)
+
+
+async def _start_login(
+    request: Request, db: DB, user: User, *, flash: str | None = None
+) -> Response:
+    """Password (or reset link) accepted: log in, or ask for the two-factor code first."""
+    settings = app_state(request).settings
+    if twofactor.enabled(user):
+        pending = await create_session(db, user, 0, pending=True)
+        response = redirect(request, "/login/2fa", flash=flash, kind="success")
+        response.set_cookie(MFA_COOKIE, pending, httponly=True, samesite="lax",
+                            secure=settings.secure_cookies,
+                            max_age=int(MFA_WINDOW.total_seconds()))
+        return response
+    token = await create_session(db, user, settings.session_days)
+    return _login_response(request, token, flash=flash)
 
 
 @router.post("/logout")
@@ -255,8 +273,7 @@ async def reset_password(
     user.password_hash = hash_password(password)
     user.email_verified_at = user.email_verified_at or utcnow()  # they read the mailbox
     await end_all_sessions(db, user)  # anyone logged in with the old password is logged out
-    state = app_state(request)
-    state.limiter.succeeded(f"email:{user.email}")
-    session_token = await create_session(db, user, state.settings.session_days)  # commits
-    return _login_response(request, session_token,
-                           flash="Your password was changed and you are logged in.")
+    app_state(request).limiter.succeeded(f"email:{user.email}")
+    await db.commit()
+    # A reset link proves access to the mailbox, not the second factor: still ask for it.
+    return await _start_login(request, db, user, flash="Your password was changed.")

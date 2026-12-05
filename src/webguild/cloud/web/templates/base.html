@@ -18,6 +18,7 @@
         {% if current %}
           <li><a href="/sites">Sites</a></li>
           {% if current.user.is_admin %}<li><a href="/admin">Admin</a></li>{% endif %}
+          <li><a href="/account">Account</a></li>
           <li><small>{{ current.org.name }} · {{ plan.label }} plan</small></li>
           <li>
             <form method="post" action="/logout" class="inline">

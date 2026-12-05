@@ -55,6 +55,11 @@ details.finding summary { line-height: 1.8; }
 .stats article { margin: 0; display: flex; flex-direction: column; }
 .stats strong { font-size: 2rem; line-height: 1.2; }
 
+.qr svg { display: block; background: #fff; border-radius: 0.5rem; }
+code.key { word-break: break-all; }
+ul.codes { columns: 2; list-style: none; padding: 0; }
+ul.codes li { list-style: none; }
+
 button.danger { background: #c62828; border-color: #c62828; }
 
 /* HTMX indicator styles (htmx's own inline styles are disabled for the CSP). */

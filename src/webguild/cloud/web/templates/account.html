@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Account{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Your account</h1>
+  <p>{{ current.user.email }}{% if current.user.name %} · {{ current.user.name }}{% endif %}
+    · {{ current.org.name }}</p>
+</hgroup>
+
+<article>
+  <h2>Two-factor login</h2>
+  {% if current.user.totp_enabled_at %}
+    <p class="success"><strong>On</strong> since {{ current.user.totp_enabled_at|when }}.
+      Logging in needs your password and a code from your authenticator app.</p>
+    <p><small>{{ codes_left }} recovery code{{ 's' if codes_left != 1 }} left.</small></p>
+    {% if current.user.is_admin %}
+      <p><small>Staff accounts must keep two-factor login on.</small></p>
+    {% else %}
+      <details>
+        <summary>Turn two-factor login off</summary>
+        <form method="post" action="/account/2fa/disable">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <fieldset role="group">
+            <input name="code" required autocomplete="one-time-code" maxlength="40"
+                   placeholder="Code from your app" aria-label="Code">
+            <button type="submit" class="secondary">Turn off</button>
+          </fieldset>
+        </form>
+      </details>
+    {% endif %}
+  {% elif setup %}
+    <p><strong>Step 1.</strong> In an authenticator app (Google Authenticator, Microsoft
+      Authenticator, Authy, 1Password…), add an account by scanning this code:</p>
+    <div class="qr">{{ setup.qr|safe }}</div>
+    <p><small>Can't scan? Enter this key instead: <code class="key">{{ setup.key }}</code></small></p>
+    <p><strong>Step 2.</strong> Type the 6-digit code the app shows:</p>
+    <form method="post" action="/account/2fa/confirm">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <fieldset role="group">
+        <input name="code" required autocomplete="one-time-code" inputmode="numeric"
+               maxlength="40" placeholder="123456" aria-label="Code">
+        <button type="submit">Turn on</button>
+      </fieldset>
+    </form>
+  {% else %}
+    <p>Protect your account even if someone learns your password: logging in will also need
+      a code from an app on your phone.</p>
+    <form method="post" action="/account/2fa/start">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit">Set up two-factor login</button>
+    </form>
+  {% endif %}
+</article>
+{% endblock %}

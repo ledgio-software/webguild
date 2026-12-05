@@ -7,13 +7,15 @@ from sqlalchemy import select, update
 from tests.cloud.conftest import ClientFactory, add_site, form_csrf, sign_up
 from webguild.cloud.db import Database
 from webguild.cloud.models import AuditLog, Organization, User
+from webguild.core.models import utcnow
 
 PAGES = ["/admin", "/admin/orgs", "/admin/problems", "/admin/audit"]
 
 
-async def make_staff(db: Database, email: str) -> None:
+async def make_staff(db: Database, email: str, *, two_factor: bool = True) -> None:
     async with db.session() as s:
-        await s.execute(update(User).where(User.email == email).values(is_admin=True))
+        await s.execute(update(User).where(User.email == email).values(
+            is_admin=True, totp_enabled_at=utcnow() if two_factor else None))
         await s.commit()
 
 

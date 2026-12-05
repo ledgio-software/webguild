@@ -27,6 +27,10 @@ class LoginRequired(Exception):
     pass
 
 
+class TwoFactorRequired(Exception):
+    """Staff pages need two-factor login switched on."""
+
+
 def app_state(request: Request) -> AppState:
     return request.app.state.wg
 
@@ -109,6 +113,8 @@ async def require_admin(
     """WebGuild staff only. Everyone else gets "not found", so the pages stay hidden."""
     if not current.user.is_admin:
         raise NotFound
+    if current.user.totp_enabled_at is None:
+        raise TwoFactorRequired
     return current
 
 

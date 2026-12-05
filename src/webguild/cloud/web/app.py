@@ -17,8 +17,9 @@ from webguild.cloud.db import Database
 from webguild.cloud.security import LoginLimiter
 from webguild.cloud.settings import CloudSettings, get_settings
 from webguild.cloud.tenancy import NotFound
-from webguild.cloud.web.deps import LoginRequired
-from webguild.cloud.web.render import render
+from webguild.cloud.twofactor import check_key
+from webguild.cloud.web.deps import LoginRequired, TwoFactorRequired
+from webguild.cloud.web.render import redirect, render
 from webguild.scanner.network import Network
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -57,6 +58,7 @@ def create_app(
     mailer: Mailer | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
+    check_key(settings)  # production must have WEBGUILD_SECRET_KEY
     state = AppState(
         settings=settings,
         db=db or Database(settings.database_url),
@@ -107,6 +109,12 @@ def create_app(
             return Response(status_code=200, headers={"HX-Redirect": target})
         return RedirectResponse(target, status_code=303)
 
+    @app.exception_handler(TwoFactorRequired)
+    async def _two_factor_required(request: Request, _exc: TwoFactorRequired) -> Response:
+        return redirect(request, "/account", kind="error",
+                        flash="Staff accounts need two-factor login. Turn it on below, "
+                              "then open the admin pages again.")
+
     @app.exception_handler(NotFound)
     async def _not_found(request: Request, _exc: NotFound) -> Response:
         return render(request, "error.html", {"message": "Not found."}, status_code=404)
@@ -115,9 +123,16 @@ def create_app(
     async def healthz() -> dict[str, bool]:
         return {"ok": True}
 
-    from webguild.cloud.web import routes_admin, routes_auth, routes_public, routes_sites
+    from webguild.cloud.web import (
+        routes_account,
+        routes_admin,
+        routes_auth,
+        routes_public,
+        routes_sites,
+    )
 
     app.include_router(routes_auth.router)
+    app.include_router(routes_account.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)

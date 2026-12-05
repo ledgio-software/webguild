@@ -85,6 +85,7 @@ Settings come from `WEBGUILD_*` environment variables or a `.env` file:
 | `WEBGUILD_DATABASE_URL` | `sqlite+aiosqlite:///./webguild-dev.db` | Production: `postgresql+asyncpg://user:pass@host/db` |
 | `WEBGUILD_BASE_URL` | `http://localhost:8000` | Used in alert email links |
 | `WEBGUILD_SECURE_COOKIES` | `false` | **Set `true` in production** (HTTPS) |
+| `WEBGUILD_SECRET_KEY` | none | **Required in production**: encrypts two-factor secrets. A long random value; if lost, everyone sets up two-factor login again |
 | `WEBGUILD_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM` | none | Without a host, emails are printed to the log. Port 587 uses STARTTLS, 465 uses TLS |
 | `WEBGUILD_WORKER_POLL_SECONDS` | `15` | How often the worker looks for due work |
 | `WEBGUILD_AUTO_MIGRATE` | `true` | Migrate on start. **Set `false` in production** and run `migrate` per deploy |
@@ -125,7 +126,13 @@ How it works:
   logging a user out everywhere, and a problems page (sites down, failed scans, email
   errors). Every view of a customer's account and every change goes to the audit log.
 
-Not yet: two-factor login for staff, data export and account deletion, team members, billing.
+- **Two-factor login** with any authenticator app (`cloud/twofactor.py`). Required for staff
+  before `/admin` opens; optional for customers on the Account page. Secrets are encrypted
+  with `WEBGUILD_SECRET_KEY`, codes can't be reused, ten single-use recovery codes are shown
+  once, and a password reset still asks for the code. Staff can reset it for a customer who
+  lost their phone (audited).
+
+Not yet: data export and account deletion, team members, billing.
 
 ## Layout
 

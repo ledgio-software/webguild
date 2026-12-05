@@ -10,7 +10,18 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from webguild.cloud.db import Base, UTCDateTime
@@ -46,6 +57,13 @@ class User(Base):
     # Set when the user opens the link we emailed. Until then: no sites, no alert emails.
     email_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
+    # Two-factor login (see twofactor.py). The secret is encrypted. Required for staff.
+    totp_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)  # no replays
+    recovery_codes: Mapped[list[str]] = mapped_column(  # sha256 hashes, each used once
+        JSON, default=list, server_default=text("'[]'"))
+
 
 class EmailToken(Base):
     """Single-use link sent by email (confirm address, reset password). Only the hash is stored."""
@@ -71,6 +89,8 @@ class UserSession(Base):
     csrf_token: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # Password was right but the two-factor code is still needed: not logged in yet.
+    mfa_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class Site(Base):

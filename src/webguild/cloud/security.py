@@ -19,6 +19,8 @@ from webguild.core.models import utcnow
 
 SESSION_COOKIE = "wg_session"
 ANON_CSRF_COOKIE = "wg_csrf"
+MFA_COOKIE = "wg_mfa"  # between the password and the two-factor code
+MFA_WINDOW = timedelta(minutes=10)
 MIN_PASSWORD_LENGTH = 10
 
 _hasher = PasswordHash.recommended()  # Argon2id
@@ -77,28 +79,39 @@ class CurrentUser:
         return self.session.csrf_token
 
 
-async def create_session(db: AsyncSession, user: User, days: int) -> str:
-    """Create a session and return the raw token for the cookie (only its hash is stored)."""
+async def create_session(db: AsyncSession, user: User, days: int, *, pending: bool = False) -> str:
+    """Create a session and return the raw token for the cookie (only its hash is stored).
+
+    pending=True: the password was right but the two-factor code is still needed. Such a
+    session lasts 10 minutes and logs nobody in; it only allows entering the code.
+    """
     token = new_token()
     db.add(UserSession(
         user_id=user.id,
         token_hash=token_hash(token),
         csrf_token=new_token(),
-        expires_at=utcnow() + timedelta(days=days),
+        expires_at=utcnow() + (MFA_WINDOW if pending else timedelta(days=days)),
+        mfa_pending=pending,
     ))
-    user.last_login_at = utcnow()
+    if not pending:
+        user.last_login_at = utcnow()
     await db.commit()
     return token
 
 
-async def load_session(db: AsyncSession, token: str | None) -> CurrentUser | None:
+async def load_session(
+    db: AsyncSession, token: str | None, *, pending: bool = False
+) -> CurrentUser | None:
+    """The logged-in user for a session cookie. With pending=True, instead the user who is
+    halfway through a two-factor login."""
     if not token:
         return None
     row = (await db.execute(
         select(UserSession, User, Organization)
         .join(User, User.id == UserSession.user_id)
         .join(Organization, Organization.id == User.org_id)
-        .where(UserSession.token_hash == token_hash(token))
+        .where(UserSession.token_hash == token_hash(token),
+               UserSession.mfa_pending.is_(pending))
     )).first()
     if row is None:
         return None

@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request, Response
 from sqlalchemy import func, or_, select
 
-from webguild.cloud import audit
+from webguild.cloud import audit, twofactor
 from webguild.cloud.models import (
     Alert,
     AuditLog,
@@ -156,6 +156,25 @@ async def logout_everywhere(
     await db.commit()
     return redirect(request, f"/admin/orgs/{org_id}",
                     flash=f"{user.email} was logged out on every device.", kind="success")
+
+
+@router.post("/orgs/{org_id}/users/{user_id}/reset-2fa")
+async def reset_two_factor(
+    request: Request, db: DB, current: CsrfAdmin, org_id: str, user_id: str
+) -> Response:
+    """For a customer who lost their phone and recovery codes, after checking who they are.
+    Also logs them out everywhere, in case someone else has the password."""
+    user = await _org_user(db, org_id, user_id)
+    if user.id == current.user.id:
+        return redirect(request, f"/admin/orgs/{org_id}", kind="error",
+                        flash="Ask another staff member to reset your own two-factor login.")
+    twofactor.disable(user)
+    await end_all_sessions(db, user)
+    audit.record(db, current.user.email, "reset_2fa", org_id=org_id, user=user.email)
+    await db.commit()
+    return redirect(request, f"/admin/orgs/{org_id}", kind="success",
+                    flash=f"Two-factor login for {user.email} was reset. They can log in "
+                          "with their password and set it up again.")
 
 
 @router.get("/problems")

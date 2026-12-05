@@ -18,6 +18,10 @@ class CloudSettings(BaseSettings):
     # True in production (HTTPS). False only for local development over http://.
     secure_cookies: bool = False
     session_days: int = 30
+    # Encrypts stored secrets (two-factor keys). Required in production: a long random value,
+    # e.g. from `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep it safe:
+    # if it is lost, everyone has to set up two-factor login again.
+    secret_key: SecretStr | None = None
     # Run database migrations when the web app or worker starts. Handy in development; in
     # production set it to false and run `webguild-cloud migrate` once per deploy.
     auto_migrate: bool = True
