@@ -10,21 +10,29 @@ from __future__ import annotations
 from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from webguild.cloud.models import Alert, FindingRow, Invite, Scan, Site, User
+from webguild.cloud.models import (
+    Alert,
+    FindingDecision,
+    FindingRow,
+    Invite,
+    Scan,
+    Site,
+    User,
+)
 
 
 class NotFound(Exception):
     pass
 
 
-def owned[T: (Site, Scan, FindingRow, Alert, Invite, User)](
+def owned[T: (Site, Scan, FindingRow, Alert, Invite, User, FindingDecision)](
     model: type[T], org_id: str
 ) -> Select[tuple[T]]:
     """SELECT model WHERE org_id = :org_id — the starting point for every customer query."""
     return select(model).where(model.org_id == org_id)
 
 
-async def get_owned[T: (Site, Scan, FindingRow, Alert, Invite, User)](
+async def get_owned[T: (Site, Scan, FindingRow, Alert, Invite, User, FindingDecision)](
     db: AsyncSession, model: type[T], org_id: str, row_id: str
 ) -> T:
     row = (await db.execute(owned(model, org_id).where(model.id == row_id))).scalar_one_or_none()

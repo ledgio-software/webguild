@@ -18,11 +18,13 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
+from webguild.cloud import decisions, summary
 from webguild.cloud.alerts import Mailer, raise_alert
 from webguild.cloud.db import Database
 from webguild.cloud.models import FindingRow, Organization, PublicScan, Scan, Site
 from webguild.cloud.plans import get_plan
 from webguild.cloud.settings import CloudSettings
+from webguild.cloud.timefmt import format_duration
 from webguild.core.config import ScannerConfig, SiteConfig
 from webguild.core.grade import grade
 from webguild.core.models import Severity, utcnow
@@ -42,16 +44,6 @@ PUBLIC_SCAN_KEEP = timedelta(days=30)
 PUBLIC_FINDING_FIELDS = {"check_id", "severity", "title", "detail", "why", "fix"}
 
 Sleeper = Callable[[float], Awaitable[Any]]
-
-
-def format_duration(delta: timedelta) -> str:
-    minutes = int(delta.total_seconds() // 60)
-    if minutes < 1:
-        return "less than a minute"
-    if minutes < 60:
-        return f"{minutes} minute{'s' if minutes != 1 else ''}"
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours} h {minutes} min"
 
 
 class Worker:
@@ -166,7 +158,7 @@ class Worker:
         return claimed
 
     async def _housekeeping(self, now: datetime) -> None:
-        """Every few minutes: give up on stuck public scans, delete old ones."""
+        """Every few minutes: tidy public scans and send weekly summaries that are due."""
         if time.monotonic() - self._last_housekeeping < 300:
             return
         self._last_housekeeping = time.monotonic()
@@ -180,6 +172,8 @@ class Worker:
             await s.execute(delete(PublicScan).where(
                 PublicScan.requested_at < now - PUBLIC_SCAN_KEEP))
             await s.commit()
+        async with self.db.session() as s:
+            await summary.send_due(s, self.mailer, self.settings, now)
 
     # ------------------------------------------------------------------ uptime
 
@@ -280,6 +274,13 @@ class Worker:
                 return
 
             result = report.sites[0]
+            decided = await decisions.for_site(s, site)
+            # "Fixed" decisions are settled by this scan: drop them. If the problem is still
+            # there it simply shows again.
+            for key, d in list(decided.items()):
+                if d.status == decisions.FIXED:
+                    await s.delete(d)
+                    del decided[key]
             previous = set()
             if site.last_scan_id:
                 previous = set((await s.execute(
@@ -306,12 +307,16 @@ class Worker:
             scan_row.checks = [c.model_dump(mode="json") for c in result.checks]
             site.last_scan_id = scan_row.id
             site.last_scan_at = now
-            site.worst = scan_row.worst
+            site.worst = decisions.worst(  # accepted risks don't count
+                f.severity.value for f in result.findings
+                if (f.check_id, f.title) not in decided)
             site.next_scan_at = now + plan.scan_interval
             await s.commit()
 
             new_serious = [f for f in result.findings
-                           if f.severity.rank >= SERIOUS and (f.check_id, f.title) not in previous]
+                           if f.severity.rank >= SERIOUS
+                           and (f.check_id, f.title) not in previous
+                           and (f.check_id, f.title) not in decided]
             if new_serious:
                 worst = max(new_serious, key=lambda f: f.severity.rank).severity
                 lines = [f"- [{f.severity.value.upper()}] {f.title}: {f.detail}\n  Fix: {f.fix}"

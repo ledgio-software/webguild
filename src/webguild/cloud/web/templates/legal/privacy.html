@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Privacy policy{% endblock %}
+{% block content %}
+{% include "legal/_draft.html" %}
+<article class="prose">
+<h1>Privacy policy</h1>
+<p>{{ s.company_name }} runs WebGuild. This page explains what we collect, why, and your
+  rights under Ghana's Data Protection Act, 2012 (Act 843) and, for people in Europe, the
+  GDPR. We collect as little as we can.</p>
+
+<h2>What we collect</h2>
+<table>
+  <thead><tr><th>Data</th><th>Why</th><th>Kept</th></tr></thead>
+  <tbody>
+    <tr><td>Your name, email, business name and password (stored only as a secure hash)</td>
+      <td>To run your account and send alerts</td><td>Until you delete the account</td></tr>
+    <tr><td>The websites you add, and what our checks find on them</td>
+      <td>That is the service</td><td>Scan history: by plan (7 to 400 days)</td></tr>
+    <tr><td>Alerts we sent you</td><td>So you can see past incidents</td>
+      <td>Until you delete the site or account</td></tr>
+    <tr><td>Free scans from the public page: the address scanned and the result</td>
+      <td>To show you the report</td><td>30 days. We do not store who asked.</td></tr>
+    <tr><td>Your IP address</td><td>To limit abuse (login and scan limits)</td>
+      <td>In memory only, for at most an hour</td></tr>
+  </tbody>
+</table>
+<p>We use one cookie to keep you logged in and one to protect forms against forgery. We do
+  not use advertising or tracking cookies, and we do not sell data.</p>
+
+<h2>Who else handles it</h2>
+<p>Our hosting provider (servers and database) and our email provider (to deliver alerts).
+  They process data only on our behalf. Some may be outside Ghana; we use providers that
+  protect data to an equal standard.</p>
+
+<h2>Security</h2>
+<p>Passwords are hashed with Argon2, two-factor secrets are encrypted, every customer's data
+  is kept apart, and our staff's access to accounts is recorded in an audit log.</p>
+
+<h2>Your rights</h2>
+<ul>
+  <li><strong>Copy:</strong> download all your data from the Account page.</li>
+  <li><strong>Erase:</strong> delete your account from the Account page; everything goes at
+    once.</li>
+  <li><strong>Correct or ask a question:</strong> email
+    <a href="mailto:{{ s.support_email }}">{{ s.support_email }}</a>.</li>
+  <li>You can complain to Ghana's Data Protection Commission.</li>
+</ul>
+</article>
+{% endblock %}

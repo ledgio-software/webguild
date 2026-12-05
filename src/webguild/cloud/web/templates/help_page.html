@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ issue.title }} · Help{% endblock %}
+{% block content %}
+<nav aria-label="breadcrumb"><ul><li><a href="/help">Help</a></li><li>{{ guide.group }}</li></ul></nav>
+<hgroup>
+  <h1>{{ issue.title }}</h1>
+  <p>Check {{ check_id }}</p>
+</hgroup>
+
+<article>
+  <p><strong>Why it matters:</strong> {{ issue.why }}</p>
+  <p><strong>In short:</strong> {{ issue.fix }}</p>
+  {% if guide.more %}<p>{{ guide.more }}</p>{% endif %}
+</article>
+
+{% if guide.steps %}
+<h2>How to fix it</h2>
+{% for step in guide.steps %}
+<section class="help-step">
+  <h3>{{ step.platform }}</h3>
+  <p>{{ step.text }}</p>
+  {% if step.code %}<pre><code>{{ step.code }}</code></pre>{% endif %}
+</section>
+{% endfor %}
+{% endif %}
+
+<p><strong>Then:</strong> {{ guide.check_after }}</p>
+<p><small>Not sure? <a href="mailto:{{ request.app.state.wg.settings.support_email }}">Ask us</a>.</small></p>
+{% endblock %}

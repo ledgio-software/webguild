@@ -140,6 +140,18 @@ How it works:
   the account name, password and two-factor code: everything goes, everyone gets a goodbye
   email, and the staff audit log keeps the actions but not the customer's details.
 
+- **Accept a risk / mark as fixed** (`cloud/decisions.py`). Accepted problems stop counting
+  toward the site's status and alerts, with a note for the team, and can be undone. "I fixed
+  it" hides the problem and rescans at once to confirm.
+- **Weekly summary email** (`cloud/summary.py`): each site's outages and open problems.
+  Team members can turn it off on the Account page.
+- **Help pages** (`/help`, content in `core/help.py`): a step-by-step guide for every check,
+  for Vercel, Netlify, Cloudflare, Nginx, Apache/cPanel and WordPress. A test makes sure
+  every check has one.
+- **Legal pages**: `/terms`, `/privacy` and `/scanner` (what our scanner does and how to opt
+  out). They are drafts until reviewed by a lawyer; set `WEBGUILD_LEGAL_DRAFT=false` then.
+  Also set `WEBGUILD_COMPANY_NAME` and `WEBGUILD_SUPPORT_EMAIL`.
+
 Not yet: billing (Paystack), WhatsApp and webhook alerts, PDF reports.
 
 ## Layout

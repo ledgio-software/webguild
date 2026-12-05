@@ -26,6 +26,17 @@ from webguild.core.models import utcnow
 router = APIRouter()
 
 
+@router.post("/account/summary")
+async def weekly_summary(
+    request: Request, db: DB, current: CsrfUser, on: Annotated[str, Form()] = "",
+) -> Response:
+    current.user.weekly_summary = on == "1"
+    await db.commit()
+    message = ("You'll get a summary email every week." if current.user.weekly_summary
+               else "Weekly summaries are off. Alerts still arrive as usual.")
+    return redirect(request, "/account", flash=message, kind="success")
+
+
 # ------------------------------------------------------------------------------ data rights
 
 

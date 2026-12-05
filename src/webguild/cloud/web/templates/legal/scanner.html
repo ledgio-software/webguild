@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}About the WebGuild scanner{% endblock %}
+{% block content %}
+<article class="prose">
+<h1>About the WebGuild scanner</h1>
+<p>You probably found this page because you saw our scanner in your server logs. WebGuild
+  checks websites for downtime and common security problems on behalf of their owners.</p>
+
+<h2>How to recognise it</h2>
+<p>Requests carry this user agent:</p>
+<pre><code>{{ user_agent }}</code></pre>
+
+<h2>What it does</h2>
+<ul>
+  <li><strong>For any site</strong> (the free public scan, or when someone monitors a site):
+    it loads the home page and a few public addresses such as
+    <code>/.well-known/security.txt</code>, reads the response headers and certificate, and
+    looks up public DNS records. That is what any browser sees.</li>
+  <li><strong>Deeper checks</strong> (for example whether <code>/.env</code> or
+    <code>/.git</code> can be downloaded) run only on sites whose owner has proved ownership
+    with a DNS record or a file. They are read-only and we never store file contents.</li>
+  <li>It makes a small number of requests, spread out, never more than a few at a time.</li>
+  <li>It only connects to public web addresses on web ports.</li>
+</ul>
+
+<h2>Opting out</h2>
+<p>If you own a site and don't want it checked, email
+  <a href="mailto:{{ s.support_email }}">{{ s.support_email }}</a> with the address. We will
+  stop scanning it and tell the account that added it.</p>
+</article>
+{% endblock %}

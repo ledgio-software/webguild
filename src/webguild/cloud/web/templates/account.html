@@ -53,6 +53,18 @@
 </article>
 
 <article>
+  <h2>Weekly summary</h2>
+  <p>A short email every week with each site's uptime and open security problems.
+    It is <strong>{{ 'on' if current.user.weekly_summary else 'off' }}</strong>.
+    Alerts about outages and new serious problems are always sent.</p>
+  <form method="post" action="/account/summary">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="on" value="{{ '0' if current.user.weekly_summary else '1' }}">
+    <button type="submit" class="secondary outline">Turn {{ 'off' if current.user.weekly_summary else 'on' }}</button>
+  </form>
+</article>
+
+<article>
   <h2>Your data</h2>
   <p>Download everything WebGuild holds about {{ current.org.name }}: team, sites, scan
     results and alerts, as one JSON file. Passwords and security keys are never included.</p>

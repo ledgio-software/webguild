@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Terms of service{% endblock %}
+{% block content %}
+{% include "legal/_draft.html" %}
+<article class="prose">
+<h1>Terms of service</h1>
+<p>These terms are an agreement between you and {{ s.company_name }} ("we") about using
+  WebGuild. By creating an account or using the free scan you accept them.</p>
+
+<h2>1. What WebGuild does</h2>
+<p>WebGuild checks websites from the internet for downtime and common security problems, and
+  tells you how to fix what it finds. It helps you find problems; it does not guarantee that a
+  site is secure, and it does not fix problems for you.</p>
+
+<h2>2. Only check sites you are allowed to</h2>
+<ul>
+  <li>Add a site to your account only if you own it or have the owner's permission to monitor
+    it.</li>
+  <li>Deep checks (exposed files, database access) run only after you prove ownership. Do not
+    try to get around this.</li>
+  <li>Do not use WebGuild to attack, overload or probe sites, networks or people, or to break
+    any law.</li>
+</ul>
+<p>We may suspend accounts that break these rules, and report misuse where the law requires.</p>
+
+<h2>3. Your account</h2>
+<p>Keep your password safe and turn on two-factor login. You are responsible for what happens
+  in your account, including what your team members do. Give us a working email address: it
+  is how we send alerts.</p>
+
+<h2>4. Plans and limits</h2>
+<p>The free plan has limits on sites, checks and team size. Paid plans and their prices are
+  shown when you choose them. We may change plans with at least 30 days' notice by email.</p>
+
+<h2>5. Alerts are best effort</h2>
+<p>We work hard to send accurate alerts quickly, but networks fail and checks can be wrong.
+  Do not rely on WebGuild as your only way to know that a site is down or safe.</p>
+
+<h2>6. Your data</h2>
+<p>You own the data you add. We use it only to run WebGuild, as described in the
+  <a href="/privacy">privacy policy</a>. You can download it or delete your account at any
+  time from the Account page.</p>
+
+<h2>7. Liability</h2>
+<p>As far as the law allows, WebGuild is provided "as is", and we are not liable for indirect
+  losses, lost profits or lost data. Our total liability is limited to what you paid us in the
+  12 months before the claim. Nothing here limits rights that the law does not allow us to
+  limit.</p>
+
+<h2>8. Ending</h2>
+<p>You can delete your account at any time. We may close accounts that break these terms, or
+  stop the service with at least 30 days' notice.</p>
+
+<h2>9. Law</h2>
+<p>These terms are governed by the laws of Ghana.</p>
+
+<h2>Contact</h2>
+<p><a href="mailto:{{ s.support_email }}">{{ s.support_email }}</a></p>
+</article>
+{% endblock %}

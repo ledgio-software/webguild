@@ -13,7 +13,7 @@ from fastapi.templating import Jinja2Templates
 
 from webguild.cloud.plans import get_plan
 from webguild.cloud.security import ANON_CSRF_COOKIE, new_token
-from webguild.cloud.worker import format_duration
+from webguild.cloud.timefmt import format_duration
 from webguild.core.models import utcnow
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"

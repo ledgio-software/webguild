@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Help: fixing what WebGuild finds{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Fixing what WebGuild finds</h1>
+  <p>Every check, why it matters, and step-by-step fixes for Vercel, Netlify, Cloudflare,
+    Nginx, Apache, cPanel and WordPress.</p>
+</hgroup>
+{% for group, items in groups %}
+<section>
+  <h2>{{ group }}</h2>
+  <ul>
+    {% for check_id, issue in items %}
+    <li><a href="/help/{{ check_id }}">{{ issue.title }}</a> <small class="muted">{{ check_id }}</small></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

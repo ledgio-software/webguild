@@ -60,6 +60,13 @@ code.key { word-break: break-all; }
 ul.codes { columns: 2; list-style: none; padding: 0; }
 ul.codes li { list-style: none; }
 
+.decide { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; margin-bottom: 0.5rem; }
+.decide details.accept { margin: 0; flex: 1; min-width: 16rem; }
+.decide details.accept summary { font-size: 0.9rem; }
+
+.prose { max-width: 46rem; }
+.help-step pre { white-space: pre-wrap; }
+
 .danger-zone { border-left: 4px solid #c62828; }
 
 button.danger { background: #c62828; border-color: #c62828; }

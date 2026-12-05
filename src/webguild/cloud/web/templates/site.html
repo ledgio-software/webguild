@@ -31,16 +31,61 @@
   {% if not last_scan %}
     <p>The first scan has not finished yet.</p>
   {% elif not findings %}
-    <p class="success">No problems found in the last scan. 🎉</p>
+    <p class="success">No open problems in the last scan. 🎉</p>
   {% else %}
     {% for f in findings %}
     <details class="finding">
       <summary>{{ m.severity(f.severity) }} <strong>{{ f.title }}</strong> <small class="muted">{{ f.check_id }}</small></summary>
       <p>{{ f.detail }}</p>
       {% if f.why %}<p><strong>Why it matters:</strong> {{ f.why }}</p>{% endif %}
-      {% if f.fix %}<p><strong>How to fix:</strong> {{ f.fix }}</p>{% endif %}
+      {% if f.fix %}<p><strong>How to fix:</strong> {{ f.fix }} <a href="/help/{{ f.check_id }}">Step-by-step guide</a></p>{% endif %}
+      <div class="decide">
+        <form method="post" action="/sites/{{ site.id }}/findings/{{ f.id }}/decide" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="status" value="fixed">
+          <button type="submit" class="secondary">I fixed it, check again</button>
+        </form>
+        <details class="accept">
+          <summary>Accept this risk</summary>
+          <form method="post" action="/sites/{{ site.id }}/findings/{{ f.id }}/decide">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <input type="hidden" name="status" value="accepted">
+            <label>Why is it acceptable? (optional, for your team)
+              <input name="note" maxlength="1000" placeholder="e.g. this subdomain has no logins">
+            </label>
+            <button type="submit" class="secondary outline">Accept the risk</button>
+          </form>
+        </details>
+      </div>
     </details>
     {% endfor %}
+  {% endif %}
+
+  {% if fixed %}
+  <p><small>Waiting for the rescan to confirm:
+    {% for f, d in fixed %}<strong>{{ f.title }}</strong>{{ ', ' if not loop.last }}{% endfor %}.</small></p>
+  {% endif %}
+
+  {% if accepted %}
+  <details>
+    <summary>Accepted risks ({{ accepted|length }})</summary>
+    <table>
+      <tbody>
+      {% for f, d in accepted %}
+        <tr>
+          <td>{{ m.severity(f.severity) }} {{ f.title }}
+            <br><small>Accepted by {{ d.decided_by }} {{ d.decided_at|ago }}{% if d.note %}: “{{ d.note }}”{% endif %}</small></td>
+          <td>
+            <form method="post" action="/sites/{{ site.id }}/decisions/{{ d.id }}/undo" class="inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf }}">
+              <button type="submit" class="secondary outline">Undo</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </details>
   {% endif %}
   {% if last_scan %}
   <details>

@@ -21,6 +21,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,6 +40,7 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String(200))
     plan: Mapped[str] = mapped_column(String(20), default="free")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    summary_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class User(Base):
@@ -56,6 +58,8 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     # Set when the user opens the link we emailed. Until then: no sites, no alert emails.
     email_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    weekly_summary: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     # Two-factor login (see twofactor.py). The secret is encrypted. Required for staff.
     totp_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -219,6 +223,30 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(50))
     org_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class FindingDecision(Base):
+    """A customer's decision about one problem on one site, kept across scans.
+
+    accepted: "we know, it's fine" (hidden from status, grade and alerts until undone).
+    fixed:    "we fixed it": hidden until the next scan, which runs at once and settles it.
+    A problem is identified by (check_id, title), like alerts.
+    """
+
+    __tablename__ = "finding_decisions"
+    __table_args__ = (UniqueConstraint("site_id", "check_id", "title",
+                                       name="uq_decision_site_finding"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    site_id: Mapped[str] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
+    check_id: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(10))  # accepted|fixed
+    note: Mapped[str] = mapped_column(Text, default="")
+    decided_by: Mapped[str] = mapped_column(String(320))
+    decided_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class Alert(Base):

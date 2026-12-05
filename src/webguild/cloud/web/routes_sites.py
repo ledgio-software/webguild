@@ -9,10 +9,11 @@ from fastapi import APIRouter, Form, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from webguild.cloud.models import Alert, FindingRow, Scan, Site
+from webguild.cloud import decisions
+from webguild.cloud.models import Alert, FindingDecision, FindingRow, Scan, Site
 from webguild.cloud.plans import get_plan
 from webguild.cloud.security import new_token
-from webguild.cloud.tenancy import get_owned, owned
+from webguild.cloud.tenancy import NotFound, get_owned, owned
 from webguild.cloud.verification import dns_name, file_url, txt_value, verify_site
 from webguild.cloud.web.deps import DB, CsrfUser, User, app_state, target_problem
 from webguild.cloud.web.render import redirect, render
@@ -116,10 +117,20 @@ async def site_detail(request: Request, db: DB, current: User, site_id: str) -> 
         owned(Alert, current.org.id).where(Alert.site_id == site.id)
         .order_by(Alert.created_at.desc()).limit(8)
     )).scalars().all()
+    decided = await decisions.for_site(db, site)
+    open_findings = [f for f in findings if (f.check_id, f.title) not in decided]
+    accepted = [(f, decided[(f.check_id, f.title)]) for f in findings
+                if decided.get((f.check_id, f.title)) is not None
+                and decided[(f.check_id, f.title)].status == decisions.ACCEPTED]
+    fixed = [(f, decided[(f.check_id, f.title)]) for f in findings
+             if decided.get((f.check_id, f.title)) is not None
+             and decided[(f.check_id, f.title)].status == decisions.FIXED]
     return render(request, "site.html", {
         "site": site,
         "last_scan": last_scan,
-        "findings": findings,
+        "findings": open_findings,
+        "accepted": accepted,
+        "fixed": fixed,
         "alerts": alerts,
         "scan_state": _scan_state(site, await _running(db, site)),
         "deep_allowed": plan.deep_checks,
@@ -187,6 +198,55 @@ async def pause(
     await db.commit()
     message = f"Alerts paused for {hours} hour(s)." if hours else "Alerts resumed."
     return redirect(request, f"/sites/{site.id}", flash=message, kind="success")
+
+
+@router.post("/{site_id}/findings/{finding_id}/decide")
+async def decide(
+    request: Request, db: DB, current: CsrfUser, site_id: str, finding_id: str,
+    status: Annotated[str, Form()] = "",
+    note: Annotated[str, Form(max_length=1000)] = "",
+) -> Response:
+    site = await get_owned(db, Site, current.org.id, site_id)
+    finding = await get_owned(db, FindingRow, current.org.id, finding_id)
+    if finding.site_id != site.id or status not in (decisions.ACCEPTED, decisions.FIXED):
+        raise NotFound
+    decided = await decisions.for_site(db, site)
+    row = decided.get((finding.check_id, finding.title))
+    if row is None:
+        row = FindingDecision(org_id=site.org_id, site_id=site.id,
+                              check_id=finding.check_id, title=finding.title)
+        db.add(row)
+    row.status = status
+    row.note = note.strip()
+    row.decided_by = current.user.email
+    row.decided_at = utcnow()
+    await db.flush()
+    await decisions.refresh_worst(db, site)
+    if status == decisions.FIXED:  # check it now
+        site.next_scan_at = utcnow()
+        site.last_scan_requested_at = utcnow()
+        message = "Marked as fixed. We are scanning again to confirm."
+    else:
+        message = ("Risk accepted. This problem no longer counts toward the site's status or "
+                   "alerts. You can undo this below.")
+    await db.commit()
+    return redirect(request, f"/sites/{site.id}", flash=message, kind="success")
+
+
+@router.post("/{site_id}/decisions/{decision_id}/undo")
+async def undo_decision(
+    request: Request, db: DB, current: CsrfUser, site_id: str, decision_id: str
+) -> Response:
+    site = await get_owned(db, Site, current.org.id, site_id)
+    row = await get_owned(db, FindingDecision, current.org.id, decision_id)
+    if row.site_id != site.id:
+        raise NotFound
+    await db.delete(row)
+    await db.flush()
+    await decisions.refresh_worst(db, site)
+    await db.commit()
+    return redirect(request, f"/sites/{site.id}", flash="The problem counts again.",
+                    kind="success")
 
 
 @router.post("/{site_id}/delete")

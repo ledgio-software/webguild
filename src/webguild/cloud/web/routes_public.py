@@ -18,7 +18,8 @@ from webguild.cloud.models import PublicScan
 from webguild.cloud.tenancy import NotFound
 from webguild.cloud.web.deps import DB, MaybeUser, any_csrf, app_state, client_ip, target_problem
 from webguild.cloud.web.render import redirect, render
-from webguild.core.config import SiteConfig
+from webguild.core import help as guides
+from webguild.core.config import USER_AGENT, SiteConfig
 from webguild.core.grade import SUMMARY
 from webguild.core.models import utcnow
 
@@ -102,3 +103,37 @@ async def report_status(request: Request, db: DB, scan_id: str) -> Response:
     if row.status in ("done", "failed"):
         return Response(status_code=200, headers={"HX-Refresh": "true"})
     return render(request, "partials/report_status.html", {"scan": row})
+
+
+# ------------------------------------------------------------------------------ help & legal
+
+
+@router.get("/help")
+async def help_index(request: Request, current: MaybeUser) -> Response:
+    return render(request, "help_index.html", {"groups": guides.by_group()})
+
+
+@router.get("/help/{check_id}")
+async def help_page(request: Request, current: MaybeUser, check_id: str) -> Response:
+    found = guides.guide(check_id.upper())
+    if found is None:
+        raise NotFound
+    issue, guide = found
+    return render(request, "help_page.html", {"check_id": check_id.upper(), "issue": issue,
+                                              "guide": guide})
+
+
+@router.get("/terms")
+async def terms(request: Request, current: MaybeUser) -> Response:
+    return render(request, "legal/terms.html", {"s": app_state(request).settings})
+
+
+@router.get("/privacy")
+async def privacy(request: Request, current: MaybeUser) -> Response:
+    return render(request, "legal/privacy.html", {"s": app_state(request).settings})
+
+
+@router.get("/scanner")
+async def scanner_info(request: Request, current: MaybeUser) -> Response:
+    return render(request, "legal/scanner.html", {"s": app_state(request).settings,
+                                                  "user_agent": USER_AGENT})

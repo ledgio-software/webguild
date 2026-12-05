@@ -18,6 +18,13 @@ class CloudSettings(BaseSettings):
     # True in production (HTTPS). False only for local development over http://.
     secure_cookies: bool = False
     session_days: int = 30
+    # Shown on the legal pages, emails and security.txt.
+    company_name: str = "WebGuild"
+    support_email: str = "support@example.com"
+    # The terms and privacy pages are drafts until a lawyer has reviewed them; while this is
+    # true they say so at the top.
+    legal_draft: bool = True
+
     # Encrypts stored secrets (two-factor keys). Required in production: a long random value,
     # e.g. from `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Keep it safe:
     # if it is lost, everyone has to set up two-factor login again.
