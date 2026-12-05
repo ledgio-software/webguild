@@ -1,20 +1,89 @@
-"""Account page and two-factor login: entering the code, turning it on and off."""
+"""Account page: two-factor login, data export, deleting the account."""
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request, Response
 from sqlalchemy import delete
 
-from webguild.cloud import audit, twofactor
+from webguild.cloud import accounts, audit, datarights, twofactor
+from webguild.cloud.alerts import Email
 from webguild.cloud.models import UserSession
-from webguild.cloud.security import MFA_COOKIE, SESSION_COOKIE, create_session, load_session
+from webguild.cloud.security import (
+    MFA_COOKIE,
+    SESSION_COOKIE,
+    create_session,
+    load_session,
+    verify_password,
+)
 from webguild.cloud.web.deps import DB, CsrfUser, User, anon_csrf, app_state
 from webguild.cloud.web.render import redirect, render
 from webguild.core.models import utcnow
 
 router = APIRouter()
+
+
+# ------------------------------------------------------------------------------ data rights
+
+
+@router.get("/account/export")
+async def export(request: Request, db: DB, current: User) -> Response:
+    """Download everything we hold about this organisation (any team member)."""
+    data = await datarights.export_org(db, current.org)
+    slug = re.sub(r"[^a-z0-9]+", "-", current.org.name.lower()).strip("-")[:40] or "account"
+    filename = f"webguild-{slug}-{utcnow():%Y-%m-%d}.json"
+    return Response(
+        content=json.dumps(data, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/account/delete")
+async def delete_account(
+    request: Request, db: DB, current: CsrfUser, background: BackgroundTasks,
+    password: Annotated[str, Form(max_length=256)] = "",
+    code: Annotated[str, Form(max_length=40)] = "",
+    confirm: Annotated[str, Form(max_length=200)] = "",
+) -> Response:
+    """Owner only: delete the organisation and everything in it, for good."""
+    user, org = current.user, current.org
+    settings = app_state(request).settings
+    if user.role != "owner":
+        return redirect(request, "/account", kind="error",
+                        flash="Only the account owner can delete it. You can leave the team "
+                              "on the Team page instead.")
+    if user.is_admin:
+        return redirect(request, "/account", kind="error",
+                        flash="Remove staff access first (webguild-cloud make-admin --remove).")
+    problem = None
+    if confirm.strip() != org.name:
+        problem = f"Type the account name exactly: {org.name}"
+    elif not verify_password(password, user.password_hash)[0]:
+        problem = "Wrong password."
+    elif twofactor.enabled(user) and twofactor.verify_login(settings, user, code) is None:
+        problem = "Enter a current code from your authenticator app."
+    if problem:
+        await db.commit()  # keep a used two-factor step, if any
+        return redirect(request, "/account", flash=problem, kind="error")
+
+    name = org.name
+    emails = await datarights.delete_org(db, org)
+    for to in emails:
+        background.add_task(accounts.send_quietly, app_state(request).mailer, Email(
+            to=to, subject="Your WebGuild account was deleted",
+            body=(f"The WebGuild account \"{name}\" and all its data (sites, scan results, "
+                  "alerts and team members) were deleted at the owner's request. "
+                  "Monitoring has stopped.\n\nIf this was not expected, reply to this "
+                  "email.\n"),
+        ))
+    response = redirect(request, "/scan", kind="success",
+                        flash="Your account and all its data were deleted.")
+    response.delete_cookie(SESSION_COOKIE)
+    return response
 
 
 # ------------------------------------------------------------------------------ at login

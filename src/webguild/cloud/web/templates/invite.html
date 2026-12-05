@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Join {{ org.name }}{% endblock %}
+{% block content %}
+<article class="narrow">
+  <h1>Join {{ org.name }}</h1>
+  <p>{{ invite.invited_by }} invited <strong>{{ invite.email }}</strong> to the team on WebGuild.
+    Choose a password to accept.</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/invite">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>Your name
+      <input name="name" autocomplete="name" maxlength="200" value="{{ name or '' }}">
+    </label>
+    <label>Password
+      <input type="password" name="password" required minlength="10" autocomplete="new-password">
+      <small>At least 10 characters.</small>
+    </label>
+    <button type="submit">Join the team</button>
+  </form>
+</article>
+{% endblock %}

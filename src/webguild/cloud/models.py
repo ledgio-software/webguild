@@ -93,6 +93,22 @@ class UserSession(Base):
     mfa_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
+class Invite(Base):
+    """An emailed invitation to join a team. The link token is stored only as a hash."""
+
+    __tablename__ = "invites"
+    __table_args__ = (UniqueConstraint("org_id", "email", name="uq_invite_org_email"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    email: Mapped[str] = mapped_column(String(320))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    invited_by: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class Site(Base):
     __tablename__ = "sites"
     __table_args__ = (

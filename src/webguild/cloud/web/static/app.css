@@ -60,6 +60,8 @@ code.key { word-break: break-all; }
 ul.codes { columns: 2; list-style: none; padding: 0; }
 ul.codes li { list-style: none; }
 
+.danger-zone { border-left: 4px solid #c62828; }
+
 button.danger { background: #c62828; border-color: #c62828; }
 
 /* HTMX indicator styles (htmx's own inline styles are disabled for the CSP). */

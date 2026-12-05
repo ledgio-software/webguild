@@ -132,7 +132,15 @@ How it works:
   once, and a password reset still asks for the code. Staff can reset it for a customer who
   lost their phone (audited).
 
-Not yet: data export and account deletion, team members, billing.
+- **Team members.** The owner invites people by email (a 7-day, single-use link); team size
+  comes from the plan (1 / 3 / 10). Members see all sites and get alerts; only the owner
+  changes the team or deletes the account. Members can leave.
+- **Data rights** (`cloud/datarights.py`). Anyone in the team can download all the account's
+  data as JSON (never passwords or keys). The owner can delete the account, confirmed with
+  the account name, password and two-factor code: everything goes, everyone gets a goodbye
+  email, and the staff audit log keeps the actions but not the customer's details.
+
+Not yet: billing (Paystack), WhatsApp and webhook alerts, PDF reports.
 
 ## Layout
 

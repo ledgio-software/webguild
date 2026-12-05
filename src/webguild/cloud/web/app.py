@@ -129,10 +129,12 @@ def create_app(
         routes_auth,
         routes_public,
         routes_sites,
+        routes_team,
     )
 
     app.include_router(routes_auth.router)
     app.include_router(routes_account.router)
+    app.include_router(routes_team.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)

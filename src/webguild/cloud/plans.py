@@ -16,15 +16,16 @@ class Plan:
     deep_checks: bool          # exposed files, Supabase (also needs a verified site)
     history_days: int
     alert_channels: tuple[str, ...]
+    max_members: int           # people in the team, owner included
 
 
 PLANS: dict[str, Plan] = {
     "free": Plan("free", "Free", 1, timedelta(days=7), timedelta(minutes=15), False, 7,
-                 ("email",)),
+                 ("email",), max_members=1),
     "pro": Plan("pro", "Pro", 10, timedelta(days=1), timedelta(minutes=5), True, 90,
-                ("email", "whatsapp")),
+                ("email", "whatsapp"), max_members=3),
     "agency": Plan("agency", "Agency", 50, timedelta(days=1), timedelta(minutes=1), True, 400,
-                   ("email", "whatsapp", "webhook")),
+                   ("email", "whatsapp", "webhook"), max_members=10),
 }
 
 

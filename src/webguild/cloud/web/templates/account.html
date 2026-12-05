@@ -51,4 +51,38 @@
     </form>
   {% endif %}
 </article>
+
+<article>
+  <h2>Your data</h2>
+  <p>Download everything WebGuild holds about {{ current.org.name }}: team, sites, scan
+    results and alerts, as one JSON file. Passwords and security keys are never included.</p>
+  <a href="/account/export" role="button" class="secondary">Download my data</a>
+</article>
+
+{% if current.user.role == 'owner' %}
+<article class="danger-zone">
+  <h2>Delete the account</h2>
+  <p>This deletes {{ current.org.name }} for good: every site, scan result, alert and team
+    member. Monitoring stops at once. It cannot be undone, so download your data first if you
+    want a copy.</p>
+  <details>
+    <summary>Delete the account</summary>
+    <form method="post" action="/account/delete">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Type the account name, <strong>{{ current.org.name }}</strong>, to confirm
+        <input name="confirm" required autocomplete="off">
+      </label>
+      <label>Your password
+        <input type="password" name="password" required autocomplete="current-password">
+      </label>
+      {% if current.user.totp_enabled_at %}
+      <label>Code from your authenticator app
+        <input name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="40">
+      </label>
+      {% endif %}
+      <button type="submit" class="danger">Delete everything</button>
+    </form>
+  </details>
+</article>
+{% endif %}
 {% endblock %}

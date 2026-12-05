@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Team{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Team</h1>
+  <p>{{ members|length }} of {{ max_members }} on the {{ plan.label }} plan. Everyone in the
+    team sees all sites and gets the alert emails.</p>
+</hgroup>
+
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Person</th><th>Role</th><th>Last login</th><th></th></tr></thead>
+  <tbody>
+  {% for u in members %}
+    <tr>
+      <td>{{ u.email }}{% if u.name %}<br><small>{{ u.name }}</small>{% endif %}</td>
+      <td>{{ 'Owner' if u.role == 'owner' else 'Member' }}</td>
+      <td><small>{{ u.last_login_at|ago }}</small></td>
+      <td>
+        {% if is_owner and u.id != current.user.id %}
+        <form method="post" action="/team/members/{{ u.id }}/remove" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Remove</button>
+        </form>
+        {% elif u.id == current.user.id and not is_owner %}
+        <form method="post" action="/team/leave" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Leave team</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  {% for i in invites %}
+    <tr>
+      <td>{{ i.email }}<br><small>Invited by {{ i.invited_by }}, {{ i.created_at|ago }}</small></td>
+      <td>Invited</td>
+      <td><small>Expires {{ i.expires_at|ago }}</small></td>
+      <td>
+        {% if is_owner %}
+        <form method="post" action="/team/invites/{{ i.id }}/cancel" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Cancel</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if is_owner %}
+<article>
+  <h2>Invite someone</h2>
+  {% if seats_left > 0 %}
+  <form method="post" action="/team/invite">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <fieldset role="group">
+      <input type="email" name="email" required placeholder="colleague@example.com"
+             aria-label="Email address">
+      <button type="submit">Send invitation</button>
+    </fieldset>
+  </form>
+  <p><small>They get an email with a link to choose a password. The link works for 7 days.</small></p>
+  {% else %}
+  <p>The {{ plan.label }} plan includes {{ max_members }} team member{{ 's' if max_members != 1 }}.
+    {% if plan.name == 'free' %}Paid plans with room for more people are coming soon.{% endif %}</p>
+  {% endif %}
+</article>
+{% endif %}
+{% endblock %}
