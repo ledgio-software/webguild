@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "webguild"
+version = "0.1.0"
+description = "Security and health monitoring for websites and the servers behind them."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Proprietary" }
+dependencies = [
+    "httpx[http2]>=0.28",    # async HTTP/1.1 + HTTP/2 client
+    "certifi>=2024.8",       # Mozilla CA bundle, shared by httpx and the TLS probe
+    "pydantic>=2.9",         # data models and config validation
+    "typer>=0.15",           # CLI
+    "rich>=13.9",            # terminal output
+    "dnspython>=2.7",        # DNS checks (SPF, DMARC)
+    "cryptography>=44",      # certificate parsing
+    "pyyaml>=6.0",           # config file
+    "tldextract>=5.1",       # registrable domain via the Public Suffix List
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3", "pytest-asyncio>=0.24", "ruff>=0.8"]
+
+[project.scripts]
+webguild = "webguild.cli.main:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/webguild"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "SIM", "RUF"]
+ignore = ["S101"]   # assert is fine in tests

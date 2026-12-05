@@ -1,0 +1,167 @@
+"""Plain-language text for every finding, in one place.
+
+Checks only say *what they saw* (the detail). The title, why-it-matters and how-to-fix
+text lives here, so wording stays consistent and can later be translated.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Issue:
+    title: str
+    why: str
+    fix: str
+
+
+CATALOG: dict[str, Issue] = {
+    # --- Availability -------------------------------------------------------------
+    "UP-1": Issue(
+        "Site is down or returning errors",
+        "Visitors cannot use the site, and search engines may lower its ranking.",
+        "Check that the web server and app are running and look at the server error log. "
+        "If a firewall or Cloudflare blocks our scanner, allow the WebGuild scanner.",
+    ),
+    "UP-2": Issue(
+        "Site is slow to respond",
+        "Slow pages lose visitors and rank lower in search results.",
+        "Turn on caching, use a CDN, and check for slow database queries or an overloaded server.",
+    ),
+    # --- HTTPS / TLS -------------------------------------------------------------------
+    "TLS-1": Issue(
+        "Site does not use HTTPS",
+        "Without HTTPS anyone on the network can read or change what visitors send and see, "
+        "including passwords. Browsers mark the site 'Not secure'.",
+        "Get a free certificate (Let's Encrypt, or your host's SSL option) and serve the site on "
+        "https://.",
+    ),
+    "TLS-2": Issue(
+        "HTTP version does not redirect to HTTPS",
+        "Visitors who type the address without https:// get an unprotected version of the site.",
+        "Add a permanent (301) redirect from http:// to https:// in your server or host settings.",
+    ),
+    "TLS-3": Issue(
+        "SSL certificate is not valid",
+        "Browsers show a full-page security warning and most visitors will leave.",
+        "Renew or reissue the certificate for the correct domain name and install the full chain.",
+    ),
+    "TLS-4": Issue(
+        "SSL certificate expires soon",
+        "When it expires, browsers block the site with a security warning.",
+        "Renew the certificate now, and turn on automatic renewal (for example certbot or your "
+        "host's auto-SSL).",
+    ),
+    "TLS-5": Issue(
+        "TLS 1.3 is not supported",
+        "TLS 1.3 is faster and safer, and is required for post-quantum protection.",
+        "Update the web server and OpenSSL, and enable TLS 1.3 in the server's SSL settings.",
+    ),
+    "PQ-1": Issue(
+        "No post-quantum protection on connections",
+        "Traffic recorded today could be decrypted by future quantum computers "
+        "('harvest now, decrypt later').",
+        "Run the web server on OpenSSL 3.5 or newer (Ubuntu 26.04, Debian 13, RHEL 10.1+) "
+        "and remove any fixed curve list such as `ssl_ecdh_curve X25519:prime256v1;`.",
+    ),
+    # --- Security headers --------------------------------------------------------------
+    "HDR-1": Issue(
+        "HTTPS is not enforced (HSTS)",
+        "Without HSTS, an attacker on public Wi-Fi can push visitors back to an unencrypted "
+        "version.",
+        "Add the header `Strict-Transport-Security: max-age=31536000; includeSubDomains`.",
+    ),
+    "HDR-2": Issue(
+        "No Content Security Policy",
+        "A CSP limits the damage if an attacker manages to inject a script (XSS) into a page.",
+        "Add a `Content-Security-Policy` header. Start in report-only mode, then enforce it.",
+    ),
+    "CSP-1": Issue(
+        "Content Security Policy is weak",
+        "This policy still lets injected scripts run, so it gives little protection against XSS.",
+        "Use a nonce- or hash-based policy with `'strict-dynamic'`, and add "
+        "`object-src 'none'` and `base-uri 'none'`.",
+    ),
+    "CSP-2": Issue(
+        "Trusted Types not enabled",
+        "Trusted Types block the most common way scripts are injected through page code (DOM XSS).",
+        "When your scripts are ready, add `require-trusted-types-for 'script'` to the CSP.",
+    ),
+    "HDR-3": Issue(
+        "Browser content sniffing allowed",
+        "Browsers may treat an uploaded file as a script and run it.",
+        "Add the header `X-Content-Type-Options: nosniff`.",
+    ),
+    "HDR-4": Issue(
+        "Site can be framed by other sites (clickjacking)",
+        "Another site can show your pages in a hidden frame and trick visitors into clicking.",
+        "Add `Content-Security-Policy: frame-ancestors 'self'` (or `X-Frame-Options: SAMEORIGIN`).",
+    ),
+    "HDR-5": Issue(
+        "Privacy headers missing",
+        "Without them, page addresses leak to other sites and embedded content can use features "
+        "such as the camera or location.",
+        "Add `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` header.",
+    ),
+    "HDR-6": Issue(
+        "Server reveals its software version",
+        "Attackers use version numbers to find known vulnerabilities to exploit.",
+        "Hide version details (Nginx: `server_tokens off;`, PHP: `expose_php = Off`) and remove "
+        "`X-Powered-By`.",
+    ),
+    "CK-1": Issue(
+        "Cookies missing security settings",
+        "Cookies without these settings can be stolen or sent along with attacks from other sites.",
+        "Set cookies with `Secure`, `HttpOnly` (for login/session cookies) and `SameSite=Lax`.",
+    ),
+    # --- Exposure ----------------------------------------------------------------------
+    "EXP-1": Issue(
+        "Sensitive file is publicly readable",
+        "Files like .env, .git or backups often contain passwords, API keys or the full source "
+        "code. Bots search for them constantly.",
+        "Delete the file from the web folder or block access to it, then change every password "
+        "and key it contained, because it may already have been copied.",
+    ),
+    "SEC-1": Issue(
+        "No valid security.txt",
+        "Security researchers who find a problem have no clear way to tell you.",
+        "Publish `/.well-known/security.txt` with a `Contact:` and an `Expires:` date under a year "
+        "away (RFC 9116).",
+    ),
+    # --- Email / DNS -------------------------------------------------------------------
+    "DNS-1": Issue(
+        "Email sender protection (SPF) missing or weak",
+        "Anyone can send email that appears to come from your domain, a common way to scam "
+        "customers.",
+        "Add an SPF TXT record listing your email providers, ending in `-all` or `~all` "
+        "(for example `v=spf1 include:_spf.google.com ~all`).",
+    ),
+    "DNS-2": Issue(
+        "Email spoofing protection (DMARC) missing or not enforced",
+        "Without an enforced DMARC policy, receivers deliver fake emails that use your domain.",
+        "Add a TXT record at `_dmarc.<your domain>`, starting with `v=DMARC1; p=none; rua=...` "
+        "to collect reports, then move to `p=quarantine` or `p=reject`.",
+    ),
+    # --- Supabase ----------------------------------------------------------------------
+    "SUPA-1": Issue(
+        "Database table readable by anyone",
+        "Anyone can download this table using the public key that is built into your website.",
+        "Enable Row Level Security on the table (`alter table ... enable row level security;`) "
+        "and add policies that allow only the right users to read it.",
+    ),
+    "SUPA-2": Issue(
+        "Supabase secret key exposed in the website",
+        "The service_role key bypasses all security rules. Anyone with it can read, change or "
+        "delete your entire database.",
+        "Rotate the key in the Supabase dashboard immediately, remove it from all front-end code, "
+        "and use it only on a server.",
+    ),
+}
+
+
+def issue(check_id: str) -> Issue:
+    try:
+        return CATALOG[check_id]
+    except KeyError:
+        raise KeyError(f"no catalog entry for check {check_id!r}") from None
