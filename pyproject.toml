@@ -26,6 +26,7 @@ cloud = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
     "sqlalchemy[asyncio]>=2.0",
+    "alembic>=1.14",          # database migrations
     "aiosqlite>=0.20",        # development and tests
     "asyncpg>=0.30",          # production PostgreSQL
     "jinja2>=3.1",
@@ -43,7 +44,8 @@ webguild-cloud = "webguild.cloud.cli:app"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/webguild"]
-artifacts = ["src/webguild/cloud/web/templates/**", "src/webguild/cloud/web/static/**"]
+artifacts = ["src/webguild/cloud/web/templates/**", "src/webguild/cloud/web/static/**",
+             "src/webguild/cloud/migrations/script.py.mako"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -60,3 +62,4 @@ ignore = ["S101"]   # assert is fine in tests
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "E501"]   # test passwords and long assertion lines
+"src/webguild/cloud/migrations/versions/**" = ["E501", "W291", "Q000"]  # generated

@@ -7,6 +7,8 @@ from functools import lru_cache
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from webguild.core.config import ScannerConfig
+
 
 class CloudSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="WEBGUILD_", env_file=".env", extra="ignore")
@@ -16,9 +18,9 @@ class CloudSettings(BaseSettings):
     # True in production (HTTPS). False only for local development over http://.
     secure_cookies: bool = False
     session_days: int = 30
-    auto_create_tables: bool = Field(
-        default=True, description="Create tables on start (development). Use migrations in prod."
-    )
+    # Run database migrations when the web app or worker starts. Handy in development; in
+    # production set it to false and run `webguild-cloud migrate` once per deploy.
+    auto_migrate: bool = True
 
     # Email. With no SMTP host, emails are printed to the log (development).
     smtp_host: str | None = None
@@ -32,11 +34,24 @@ class CloudSettings(BaseSettings):
     worker_concurrency: int = 10
     uptime_retry_seconds: float = 20.0
     scan_now_cooldown_minutes: int = 5
+
+    # Public "scan your site" page
+    public_scan_concurrency: int = 3     # at once, per worker, apart from customers' scans
+    public_scans_per_hour: int = 10      # per visitor IP address
+    public_scan_queue_max: int = 50      # waiting scans before we say "busy, try later"
+    public_scan_reuse_minutes: int = 10  # same address asked again: show the recent result
     # Checked before declaring a site down: if these fail too, our own network is the problem.
     canary_urls: list[str] = Field(
         default_factory=lambda: ["https://www.cloudflare.com/cdn-cgi/trace",
                                  "https://www.google.com/generate_204"]
     )
+
+    # Never true in production: lets the cloud fetch private addresses (localhost, 10.x, ...),
+    # e.g. to monitor a test site on your own machine during development.
+    allow_private_addresses: bool = False
+
+    def scanner_config(self) -> ScannerConfig:
+        return ScannerConfig(public_only=not self.allow_private_addresses)
 
     # Login protection
     login_max_failures: int = 10

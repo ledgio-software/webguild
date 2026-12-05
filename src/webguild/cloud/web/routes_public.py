@@ -1,0 +1,104 @@
+"""Public "scan your site" page: anyone can get a basic report and grade, no account needed.
+
+Safety: basic checks only (headers, TLS, what any browser sees); public addresses only;
+per-IP rate limit; a cap on waiting scans; the same address asked again within a few
+minutes shows the recent result instead of scanning again.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Form, Request, Response
+from pydantic import ValidationError
+from sqlalchemy import func, select
+
+from webguild.cloud.models import PublicScan
+from webguild.cloud.tenancy import NotFound
+from webguild.cloud.web.deps import DB, MaybeUser, any_csrf, app_state, client_ip, target_problem
+from webguild.cloud.web.render import redirect, render
+from webguild.core.config import SiteConfig
+from webguild.core.grade import SUMMARY
+from webguild.core.models import utcnow
+
+router = APIRouter()
+
+
+@router.get("/scan")
+async def scan_page(request: Request, current: MaybeUser, url: str = "") -> Response:
+    return render(request, "scan.html", {"form": {"url": url[:2048]}})
+
+
+@router.post("/scan", dependencies=[Depends(any_csrf)])
+async def start_scan(
+    request: Request,
+    db: DB,
+    current: MaybeUser,
+    url: Annotated[str, Form(max_length=2048)] = "",
+) -> Response:
+    settings = app_state(request).settings
+
+    def error(message: str, status: int = 400) -> Response:
+        return render(request, "scan.html", {"form": {"url": url}, "error": message},
+                      status_code=status)
+
+    try:
+        cfg = SiteConfig(name="public", url=url)
+    except ValidationError:
+        return error("Enter a website address, for example example.com.")
+    if problem := await target_problem(request, cfg.url):
+        return error(problem)
+
+    recent = (await db.execute(
+        select(PublicScan).where(
+            PublicScan.url == cfg.url,
+            PublicScan.status != "failed",
+            PublicScan.requested_at > utcnow() - timedelta(
+                minutes=settings.public_scan_reuse_minutes),
+        ).order_by(PublicScan.requested_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    if recent:
+        return redirect(request, f"/report/{recent.id}")
+
+    limiter = app_state(request).public_scan_limiter
+    key = f"ip:{client_ip(request)}"
+    if limiter.blocked(key):
+        return error("You have run a lot of scans. Try again in an hour, or create a free "
+                     "account to monitor your site.", status=429)
+    waiting = (await db.execute(
+        select(func.count()).select_from(PublicScan).where(PublicScan.status == "queued")
+    )).scalar_one()
+    if waiting >= settings.public_scan_queue_max:
+        return error("We are very busy right now. Try again in a few minutes.", status=503)
+
+    limiter.failed(key)  # counts every scan
+    row = PublicScan(url=cfg.url, host=cfg.host)
+    db.add(row)
+    await db.commit()
+    return redirect(request, f"/report/{row.id}")
+
+
+async def _get(db: DB, scan_id: str) -> PublicScan:
+    row = await db.get(PublicScan, scan_id) if len(scan_id) == 32 else None
+    if row is None:
+        raise NotFound
+    return row
+
+
+@router.get("/report/{scan_id}")
+async def report(request: Request, db: DB, current: MaybeUser, scan_id: str) -> Response:
+    row = await _get(db, scan_id)
+    return render(request, "report.html", {
+        "scan": row,
+        "summary": SUMMARY.get(row.grade or "", ""),
+        "share_url": f"{app_state(request).settings.base_url.rstrip('/')}/report/{row.id}",
+    })
+
+
+@router.get("/report/{scan_id}/status")
+async def report_status(request: Request, db: DB, scan_id: str) -> Response:
+    row = await _get(db, scan_id)
+    if row.status in ("done", "failed"):
+        return Response(status_code=200, headers={"HX-Refresh": "true"})
+    return render(request, "partials/report_status.html", {"scan": row})

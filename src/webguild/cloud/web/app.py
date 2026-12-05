@@ -19,7 +19,6 @@ from webguild.cloud.settings import CloudSettings, get_settings
 from webguild.cloud.tenancy import NotFound
 from webguild.cloud.web.deps import LoginRequired
 from webguild.cloud.web.render import render
-from webguild.core.config import ScannerConfig
 from webguild.scanner.network import Network
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -32,6 +31,8 @@ class AppState:
     network: Network
     mailer: Mailer
     limiter: LoginLimiter
+    reset_limiter: LoginLimiter  # counts password-reset requests, not failures
+    public_scan_limiter: LoginLimiter  # counts public scans per IP
 
 
 def content_security_policy(nonce: str) -> str:
@@ -59,15 +60,17 @@ def create_app(
     state = AppState(
         settings=settings,
         db=db or Database(settings.database_url),
-        network=network or Network(ScannerConfig()),
+        network=network or Network(settings.scanner_config()),
         mailer=mailer or make_mailer(settings),
         limiter=LoginLimiter(settings.login_max_failures, settings.login_window_minutes * 60),
+        reset_limiter=LoginLimiter(5, 60 * 60),
+        public_scan_limiter=LoginLimiter(settings.public_scans_per_hour, 60 * 60),
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        if settings.auto_create_tables:
-            await state.db.create_all()
+        if settings.auto_migrate:
+            await state.db.migrate()
         yield
         await state.network.aclose()
         await state.db.dispose()
@@ -112,8 +115,10 @@ def create_app(
     async def healthz() -> dict[str, bool]:
         return {"ok": True}
 
-    from webguild.cloud.web import routes_auth, routes_sites
+    from webguild.cloud.web import routes_admin, routes_auth, routes_public, routes_sites
 
     app.include_router(routes_auth.router)
     app.include_router(routes_sites.router)
+    app.include_router(routes_public.router)
+    app.include_router(routes_admin.router)
     return app

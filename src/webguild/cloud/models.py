@@ -43,6 +43,21 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)  # WebGuild staff
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Set when the user opens the link we emailed. Until then: no sites, no alert emails.
+    email_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class EmailToken(Base):
+    """Single-use link sent by email (confirm address, reset password). Only the hash is stored."""
+
+    __tablename__ = "email_tokens"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(10))  # verify|reset
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
 
 
 class UserSession(Base):
@@ -132,6 +147,42 @@ class FindingRow(Base):
     why: Mapped[str] = mapped_column(Text, default="")
     fix: Mapped[str] = mapped_column(Text, default="")
     evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
+class PublicScan(Base):
+    """A one-off basic scan from the public page. No account, so no org_id: the random ID
+    is the only way to find it, and makes the report link shareable. Deleted after 30 days.
+    We do not store who asked (no IP address)."""
+
+    __tablename__ = "public_scans"
+    __table_args__ = (Index("ix_public_scans_status_requested", "status", "requested_at"),
+                      Index("ix_public_scans_url", "url"))
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    url: Mapped[str] = mapped_column(String(2048))
+    host: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|done|failed
+    requested_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    grade: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    counts: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
+    findings: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AuditLog(Base):
+    """What WebGuild staff did, and when. No foreign keys: entries outlive what they mention."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    actor_email: Mapped[str] = mapped_column(String(320))  # or "cli" for server commands
+    action: Mapped[str] = mapped_column(String(50))
+    org_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
 
 class Alert(Base):

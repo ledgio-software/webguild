@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}Problems · Admin{% endblock %}
+{% block content %}
+{% include "admin/_nav.html" %}
+<h1>Problems</h1>
+
+<h2>Sites down now ({{ down|length }})</h2>
+<p><small>Many sites down at once usually means a problem on our side, not theirs.</small></p>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Site</th><th>Customer</th><th>Down since</th><th>Error</th></tr></thead>
+  <tbody>
+  {% for site, org in down %}
+    <tr>
+      <td>{{ site.name }}<br><small>{{ site.url }}</small></td>
+      <td><a href="/admin/orgs/{{ org.id }}">{{ org.name }}</a></td>
+      <td><small>{{ site.down_since|ago }}</small></td>
+      <td><small>{{ site.last_uptime_error or '' }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="4">None.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Failed scans, last 7 days</h2>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>When</th><th>Site</th><th>Error</th></tr></thead>
+  <tbody>
+  {% for scan, site in failed %}
+    <tr>
+      <td><small>{{ scan.started_at|when }}</small></td>
+      <td><a href="/admin/orgs/{{ site.org_id }}">{{ site.url }}</a></td>
+      <td><small>{{ scan.error }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="3">None.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Email errors, last 7 days</h2>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>When</th><th>Alert</th><th>Error</th></tr></thead>
+  <tbody>
+  {% for a in email_errors %}
+    <tr>
+      <td><small>{{ a.created_at|when }}</small></td>
+      <td><a href="/admin/orgs/{{ a.org_id }}">{{ a.subject }}</a></td>
+      <td><small class="error">{{ a.error }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="3">None.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Failed public scans, last 7 days</h2>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>When</th><th>Address</th><th>Error</th></tr></thead>
+  <tbody>
+  {% for p in public_failed %}
+    <tr>
+      <td><small>{{ p.requested_at|when }}</small></td>
+      <td>{{ p.url }}</td>
+      <td><small>{{ p.error }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="3">None.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

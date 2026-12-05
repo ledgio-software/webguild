@@ -10,16 +10,35 @@ import httpx
 import pytest
 
 from tests.conftest import FakeNetwork, Handler
-from webguild.cloud.alerts import MemoryMailer
+from webguild.cloud.alerts import Email, MemoryMailer
 from webguild.cloud.db import Database
 from webguild.cloud.models import Organization, Site, User
 from webguild.cloud.security import hash_password, new_token
 from webguild.cloud.settings import CloudSettings
 from webguild.cloud.web.app import create_app
+from webguild.core.models import utcnow
 
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
+LINK_RE = re.compile(r"http://localhost:8000(/[\w-]+\?token=[\w-]+)")
 PASSWORD = "correct horse battery"
-ClientFactory = Callable[[], httpx.AsyncClient]
+
+
+class Client(httpx.AsyncClient):
+    """Test client that can also read the emails the app sent."""
+
+    outbox: list[Email]
+
+    def link_for(self, to: str, subject_part: str) -> str:
+        """Path and query of the link in the newest matching email."""
+        for email in reversed(self.outbox):
+            if email.to == to and subject_part in email.subject:
+                match = LINK_RE.search(email.body)
+                assert match, email.body
+                return match.group(1)
+        raise AssertionError(f"no {subject_part!r} email to {to}")
+
+
+ClientFactory = Callable[[], Client]
 
 
 def home(_request: httpx.Request) -> httpx.Response:
@@ -31,10 +50,11 @@ def settings() -> CloudSettings:
     return CloudSettings(
         _env_file=None,  # type: ignore[call-arg]
         database_url="unused",
-        auto_create_tables=False,
+        auto_migrate=False,
         canary_urls=[],
         uptime_retry_seconds=0,
         smtp_host=None,
+        allow_private_addresses=True,  # no real DNS lookups in tests; see test_guard.py
     )
 
 
@@ -72,11 +92,12 @@ async def app_client(
 ) -> AsyncIterator[ClientFactory]:
     net = FakeNetwork(internet)
     app = create_app(settings, db=db, network=net, mailer=mailer)
-    clients: list[httpx.AsyncClient] = []
+    clients: list[Client] = []
 
-    def factory() -> httpx.AsyncClient:
-        client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                   base_url="http://test", follow_redirects=False)
+    def factory() -> Client:
+        client = Client(transport=httpx.ASGITransport(app=app),
+                        base_url="http://test", follow_redirects=False)
+        client.outbox = mailer.outbox
         clients.append(client)
         return client
 
@@ -93,14 +114,17 @@ async def form_csrf(client: httpx.AsyncClient, path: str) -> str:
     return match.group(1)
 
 
-async def sign_up(client: httpx.AsyncClient, email: str, org: str = "Acme") -> str:
-    """Sign up and return the logged-in session's CSRF token."""
+async def sign_up(client: Client, email: str, org: str = "Acme", *, confirm: bool = True) -> str:
+    """Sign up (and open the confirmation link) and return the session's CSRF token."""
     token = await form_csrf(client, "/signup")
     r = await client.post("/signup", data={
         "org_name": org, "name": "Ama", "email": email, "password": PASSWORD,
         "csrf_token": token,
     })
     assert r.status_code == 303, r.text
+    if confirm:
+        r = await client.get(client.link_for(email, "Confirm your email"))
+        assert r.status_code == 303, r.text
     return await form_csrf(client, "/sites")
 
 
@@ -119,7 +143,8 @@ async def make_site(
         org = Organization(name="Acme", plan=plan)
         s.add(org)
         await s.flush()
-        s.add(User(org_id=org.id, email=email, password_hash=hash_password(PASSWORD)))
+        s.add(User(org_id=org.id, email=email, password_hash=hash_password(PASSWORD),
+                   email_verified_at=utcnow()))
         site = Site(org_id=org.id, name="Shop", url=url, host="shop.example.com",
                     verify_token=new_token()[:32])
         s.add(site)

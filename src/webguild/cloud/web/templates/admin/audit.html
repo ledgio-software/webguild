@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Audit log · Admin{% endblock %}
+{% block content %}
+{% include "admin/_nav.html" %}
+<h1>Audit log</h1>
+<p><small>Every time staff open or change a customer's account. Latest 200.</small></p>
+{% include "admin/_audit_table.html" with context %}
+{% endblock %}

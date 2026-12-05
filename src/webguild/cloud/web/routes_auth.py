@@ -1,35 +1,39 @@
-﻿"""Sign up, log in, log out."""
+﻿"""Sign up, log in, log out, confirm email, reset password."""
 
 from __future__ import annotations
 
 from typing import Annotated
 
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, Depends, Form, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request, Response
 from sqlalchemy import select
 
+from webguild.cloud import accounts
 from webguild.cloud.models import Organization, User
 from webguild.cloud.security import (
     SESSION_COOKIE,
     create_session,
+    end_all_sessions,
     end_session,
     hash_password,
     password_problem,
     verify_password,
 )
 from webguild.cloud.web.deps import DB, CsrfUser, MaybeUser, anon_csrf, app_state
+from webguild.cloud.web.deps import client_ip as _client_ip
 from webguild.cloud.web.render import redirect, render
+from webguild.core.models import utcnow
 
 router = APIRouter()
 
-
-def _client_ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+EXPIRED_LINK = "This link has expired or was already used."
 
 
-def _login_response(request: Request, token: str) -> Response:
+def _login_response(
+    request: Request, token: str, *, flash: str | None = None, kind: str = "success"
+) -> Response:
     settings = app_state(request).settings
-    response = redirect(request, "/sites")
+    response = redirect(request, "/sites", flash=flash, kind=kind)
     response.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax",
                         secure=settings.secure_cookies, max_age=settings.session_days * 86400)
     return response
@@ -44,7 +48,7 @@ def _normalise_email(raw: str) -> str | None:
 
 @router.get("/")
 async def home(request: Request, current: MaybeUser) -> Response:
-    return redirect(request, "/sites" if current else "/login")
+    return redirect(request, "/sites" if current else "/scan")
 
 
 @router.get("/signup")
@@ -58,6 +62,7 @@ async def signup_page(request: Request, current: MaybeUser) -> Response:
 async def signup(
     request: Request,
     db: DB,
+    background: BackgroundTasks,
     org_name: Annotated[str, Form(max_length=200)] = "",
     name: Annotated[str, Form(max_length=200)] = "",
     email: Annotated[str, Form(max_length=320)] = "",
@@ -86,8 +91,14 @@ async def signup(
                 password_hash=hash_password(password), role="owner")
     db.add(user)
     await db.flush()
-    token = await create_session(db, user, app_state(request).settings.session_days)
-    return _login_response(request, token)
+    state = app_state(request)
+    link_token = await accounts.issue_token(db, user, accounts.VERIFY)
+    token = await create_session(db, user, state.settings.session_days)  # commits
+    background.add_task(accounts.send_quietly, state.mailer,
+                        accounts.verify_email(state.settings, user, link_token))
+    return _login_response(request, token,
+                           flash=f"Welcome! We sent a link to {clean_email}. "
+                                 "Open it to confirm your email, then add your first site.")
 
 
 @router.get("/login")
@@ -134,3 +145,118 @@ async def logout(request: Request, db: DB, current: CsrfUser) -> Response:
     response = redirect(request, "/login")
     response.delete_cookie(SESSION_COOKIE)
     return response
+
+
+# ------------------------------------------------------------------------------ confirm email
+
+
+@router.get("/verify-email")
+async def verify_email(request: Request, db: DB, current: MaybeUser, token: str = "") -> Response:
+    """The link in the welcome email. Opening it proves the user reads this mailbox."""
+    user = await accounts.use_token(db, token, accounts.VERIFY)
+    if user is None:
+        message = EXPIRED_LINK
+        if current and not current.user.email_verified_at:
+            message += " Use “Send the link again” on your sites page."
+        return render(request, "error.html", {"message": message}, status_code=400)
+    user.email_verified_at = user.email_verified_at or utcnow()
+    await db.commit()
+    target = "/sites" if current else "/login"
+    return redirect(request, target, flash="Email confirmed. You can now add your sites.",
+                    kind="success")
+
+
+@router.post("/verify-email/resend")
+async def resend_verification(
+    request: Request, db: DB, current: CsrfUser, background: BackgroundTasks
+) -> Response:
+    user = current.user
+    if user.email_verified_at:
+        return redirect(request, "/sites", flash="Your email is already confirmed.")
+    if await accounts.recently_sent(db, user, accounts.VERIFY):
+        return redirect(request, "/sites", kind="error",
+                        flash="We just sent a link. Check your inbox and spam folder, "
+                              "or try again in 2 minutes.")
+    state = app_state(request)
+    token = await accounts.issue_token(db, user, accounts.VERIFY)
+    await db.commit()
+    background.add_task(accounts.send_quietly, state.mailer,
+                        accounts.verify_email(state.settings, user, token))
+    return redirect(request, "/sites", flash=f"We sent a new link to {user.email}.",
+                    kind="success")
+
+
+# ------------------------------------------------------------------------------ reset password
+
+
+@router.get("/forgot-password")
+async def forgot_password_page(request: Request) -> Response:
+    return render(request, "forgot_password.html", {"form": {}})
+
+
+@router.post("/forgot-password", dependencies=[Depends(anon_csrf)])
+async def forgot_password(
+    request: Request,
+    db: DB,
+    background: BackgroundTasks,
+    email: Annotated[str, Form(max_length=320)] = "",
+) -> Response:
+    """Always gives the same answer, so it cannot be used to find out who has an account."""
+    clean_email = _normalise_email(email)
+    if not clean_email:
+        return render(request, "forgot_password.html",
+                      {"form": {"email": email}, "error": "Enter a valid email address."},
+                      status_code=400)
+    state = app_state(request)
+    keys = (f"ip:{_client_ip(request)}", f"email:{clean_email}")
+    if state.reset_limiter.blocked(*keys):
+        return render(request, "forgot_password.html",
+                      {"form": {"email": email},
+                       "error": "Too many requests. Wait an hour and try again."},
+                      status_code=429)
+    state.reset_limiter.failed(*keys)  # counts every request
+
+    user = (await db.execute(select(User).where(User.email == clean_email))).scalar_one_or_none()
+    if user is not None:
+        token = await accounts.issue_token(db, user, accounts.RESET)
+        await db.commit()
+        # Sent after the response, so the reply takes the same time whether or not we send.
+        background.add_task(accounts.send_quietly, state.mailer,
+                            accounts.reset_email(state.settings, user, token))
+    return render(request, "forgot_password.html", {"sent_to": clean_email, "form": {}})
+
+
+@router.get("/reset-password")
+async def reset_password_page(request: Request, db: DB, token: str = "") -> Response:
+    if await accounts.find_token(db, token, accounts.RESET) is None:
+        return render(request, "error.html", {"message": EXPIRED_LINK, "forgot_link": True},
+                      status_code=400)
+    return render(request, "reset_password.html", {"token": token})
+
+
+@router.post("/reset-password", dependencies=[Depends(anon_csrf)])
+async def reset_password(
+    request: Request,
+    db: DB,
+    token: Annotated[str, Form(max_length=100)] = "",
+    password: Annotated[str, Form(max_length=256)] = "",
+) -> Response:
+    if problem := password_problem(password):
+        if await accounts.find_token(db, token, accounts.RESET) is None:
+            return render(request, "error.html", {"message": EXPIRED_LINK, "forgot_link": True},
+                          status_code=400)
+        return render(request, "reset_password.html", {"token": token, "error": problem},
+                      status_code=400)
+    user = await accounts.use_token(db, token, accounts.RESET)
+    if user is None:
+        return render(request, "error.html", {"message": EXPIRED_LINK, "forgot_link": True},
+                      status_code=400)
+
+    user.password_hash = hash_password(password)
+    user.email_verified_at = user.email_verified_at or utcnow()  # they read the mailbox
+    await end_all_sessions(db, user)  # anyone logged in with the old password is logged out
+    state = app_state(request)
+    state.limiter.succeeded(f"email:{user.email}")
+    session_token = await create_session(db, user, state.settings.session_days)  # commits
+    return _login_response(request, session_token,
+                           flash="Your password was changed and you are logged in.")

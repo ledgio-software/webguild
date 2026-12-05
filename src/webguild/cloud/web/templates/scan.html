@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Free website security scan{% endblock %}
+{% block content %}
+<section class="hero">
+  <hgroup>
+    <h1>Is your website safe?</h1>
+    <p>Free check of your site's security settings: HTTPS, certificate, security headers,
+      cookies and email protection. You get a grade and plain-language fixes in under a minute.</p>
+  </hgroup>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/scan">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <fieldset role="group">
+      <input name="url" required placeholder="example.com" aria-label="Website address"
+             autocomplete="url" value="{{ form.url or '' }}">
+      <button type="submit">Scan</button>
+    </fieldset>
+  </form>
+  <p><small>We only look at what any visitor's browser can see. Deeper checks (exposed files,
+    database access) run only for site owners who prove ownership, in a free account.</small></p>
+</section>
+
+<div class="grid">
+  <article>
+    <h3>Uptime</h3>
+    <p>We check your site every few minutes and email you when it goes down, after making sure
+      it's really down.</p>
+  </article>
+  <article>
+    <h3>Security</h3>
+    <p>Regular scans find weak settings, expiring certificates and leaked files before
+      attackers do.</p>
+  </article>
+  <article>
+    <h3>Plain language</h3>
+    <p>Every problem comes with why it matters and how to fix it, for owners and developers.</p>
+  </article>
+</div>
+{% if not current %}
+<p class="center"><a href="/signup" role="button">Monitor your site for free</a></p>
+{% endif %}
+{% endblock %}

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/pico.min.css">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" nonce="{{ request.state.csp_nonce }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 <body{% if csrf %} hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>
   <header class="container">
@@ -16,6 +17,7 @@
       <ul>
         {% if current %}
           <li><a href="/sites">Sites</a></li>
+          {% if current.user.is_admin %}<li><a href="/admin">Admin</a></li>{% endif %}
           <li><small>{{ current.org.name }} · {{ plan.label }} plan</small></li>
           <li>
             <form method="post" action="/logout" class="inline">
@@ -24,6 +26,7 @@
             </form>
           </li>
         {% else %}
+          <li><a href="/scan">Free scan</a></li>
           <li><a href="/login">Log in</a></li>
           <li><a href="/signup" role="button">Sign up</a></li>
         {% endif %}
@@ -32,6 +35,15 @@
   </header>
   <main class="container">
     {% if flash %}<article class="flash flash-{{ flash_kind }}" role="status">{{ flash }}</article>{% endif %}
+    {% if current and not current.user.email_verified_at %}
+    <article class="flash flash-info confirm-email">
+      Confirm your email: open the link we sent to <strong>{{ current.user.email }}</strong>.
+      <form method="post" action="/verify-email/resend" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button type="submit" class="secondary outline">Send the link again</button>
+      </form>
+    </article>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <footer class="container"><small>WebGuild · security and uptime monitoring for your websites</small></footer>

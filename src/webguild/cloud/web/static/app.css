@@ -12,6 +12,7 @@ form.inline button { margin: 0; padding: 0.3rem 0.8rem; }
 .flash-error { border-left: 4px solid #c62828; }
 .flash-success { border-left: 4px solid #2e7d32; }
 .flash-info { border-left: 4px solid #1565c0; }
+.confirm-email form.inline { margin-left: 0.5rem; }
 
 .badge {
   display: inline-block;
@@ -30,6 +31,29 @@ form.inline button { margin: 0; padding: 0.3rem 0.8rem; }
 
 details.finding { border-bottom: 1px solid var(--pico-muted-border-color); padding-bottom: 0.5rem; }
 details.finding summary { line-height: 1.8; }
+
+.hero { max-width: 44rem; margin: 2rem auto; text-align: center; }
+.hero form { max-width: 34rem; margin-inline: auto; }
+.center { text-align: center; }
+
+.grade-card { display: flex; gap: 1.5rem; align-items: center; }
+.grade-card p { margin-bottom: 0.4rem; }
+.grade {
+  flex: none;
+  width: 5.5rem; height: 5.5rem;
+  border-radius: 1rem;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 2.6rem; font-weight: 800; color: #fff;
+}
+.grade-Aplus, .grade-A { background: #2e7d32; }
+.grade-B { background: #689f38; }
+.grade-C { background: #f9a825; color: #222; }
+.grade-D { background: #ef6c00; }
+.grade-F { background: #c62828; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem; }
+.stats article { margin: 0; display: flex; flex-direction: column; }
+.stats strong { font-size: 2rem; line-height: 1.2; }
 
 button.danger { background: #c62828; border-color: #c62828; }
 

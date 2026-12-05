@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Annotated
+from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,8 @@ from webguild.cloud.security import (
     load_session,
     tokens_match,
 )
+from webguild.cloud.tenancy import NotFound
+from webguild.scanner.guard import check_url_target
 
 if TYPE_CHECKING:
     from webguild.cloud.web.app import AppState
@@ -74,6 +77,51 @@ async def anon_csrf(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Form expired. Reload the page and try again.")
 
 
+def client_ip(request: Request) -> str:
+    """The visitor's IP (uvicorn applies X-Forwarded-For only from trusted proxies)."""
+    return request.client.host if request.client else "unknown"
+
+
+async def target_problem(request: Request, url: str) -> str | None:
+    """Why the cloud can't check this URL (private network, odd port), or None if it can."""
+    if app_state(request).settings.allow_private_addresses:
+        return None
+    parts = urlsplit(url)
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return "Enter a valid website address, for example https://example.com."
+    return await check_url_target(parts.hostname or "", port)
+
+
+async def any_csrf(
+    request: Request, current: Annotated[CurrentUser | None, Depends(optional_user)]
+) -> None:
+    """For forms anyone can use: the session token if logged in, else the cookie token."""
+    expected = current.csrf_token if current else request.cookies.get(ANON_CSRF_COOKIE)
+    if not tokens_match(await _submitted_csrf(request), expected):
+        raise HTTPException(status_code=403, detail="Form expired. Reload the page and try again.")
+
+
+async def require_admin(
+    current: Annotated[CurrentUser, Depends(require_user)],
+) -> CurrentUser:
+    """WebGuild staff only. Everyone else gets "not found", so the pages stay hidden."""
+    if not current.user.is_admin:
+        raise NotFound
+    return current
+
+
+async def admin_csrf(
+    request: Request, current: Annotated[CurrentUser, Depends(require_admin)]
+) -> CurrentUser:
+    if not tokens_match(await _submitted_csrf(request), current.csrf_token):
+        raise HTTPException(status_code=403, detail="Invalid or missing CSRF token")
+    return current
+
+
 User = Annotated[CurrentUser, Depends(require_user)]
+Admin = Annotated[CurrentUser, Depends(require_admin)]
+CsrfAdmin = Annotated[CurrentUser, Depends(admin_csrf)]
 CsrfUser = Annotated[CurrentUser, Depends(csrf_user)]
 MaybeUser = Annotated[CurrentUser | None, Depends(optional_user)]

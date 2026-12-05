@@ -24,6 +24,12 @@ from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, r
 from cryptography.x509.oid import NameOID
 
 from webguild.core.config import ScannerConfig
+from webguild.scanner.guard import (
+    BLOCKED_MESSAGE,
+    BlockedAddress,
+    guarded_transport,
+    resolve_public,
+)
 
 # --------------------------------------------------------------------------- HTTP
 
@@ -41,7 +47,8 @@ class Fetch:
     redirects: list[tuple[int, str]] = field(default_factory=list)
     set_cookies: list[str] = field(default_factory=list)
     error: str | None = None
-    error_kind: str | None = None  # "tls" | "timeout" | "connect" | "protocol" | "other"
+    # "tls" | "timeout" | "connect" | "protocol" | "blocked" (private address) | "other"
+    error_kind: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -60,6 +67,8 @@ def classify_error(exc: Exception) -> str:
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
     text = str(exc)
+    if BLOCKED_MESSAGE in text:
+        return "blocked"
     if "CERTIFICATE_VERIFY_FAILED" in text or "certificate" in text.lower():
         return "tls"
     if isinstance(exc, httpx.ConnectError):
@@ -143,14 +152,17 @@ class Network:
 
     def __init__(self, settings: ScannerConfig, client: httpx.AsyncClient | None = None):
         self.settings = settings
+        limits = httpx.Limits(max_connections=100, max_keepalive_connections=20)
         self.client = client or httpx.AsyncClient(
             http2=True,
+            transport=guarded_transport(http2=True, limits=limits) if settings.public_only
+            else None,
             timeout=httpx.Timeout(settings.timeout_seconds),
             headers={
                 "User-Agent": settings.user_agent,
                 "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
             },
-            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+            limits=limits,
         )
         self._resolver = dns.asyncresolver.Resolver()
         self._resolver.lifetime = min(settings.timeout_seconds, 4.0)
@@ -219,8 +231,14 @@ class Network:
         if not verify:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
+        address = host
+        if self.settings.public_only:
+            try:
+                address = (await resolve_public(host, port, self.settings.timeout_seconds))[0]
+            except BlockedAddress as exc:
+                raise OSError(str(exc)) from exc
         _reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port, ssl=ctx, server_hostname=host),
+            asyncio.open_connection(address, port, ssl=ctx, server_hostname=host),
             timeout=self.settings.timeout_seconds,
         )
         try:

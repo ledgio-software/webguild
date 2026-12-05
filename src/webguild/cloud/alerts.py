@@ -56,11 +56,13 @@ class SmtpMailer:
         msg["To"] = email.to
         msg["Subject"] = email.subject
         msg.set_content(email.body)
+        implicit_tls = self.s.smtp_port == 465  # 465: TLS from the start; 587: STARTTLS
         await aiosmtplib.send(
             msg,
             hostname=self.s.smtp_host,
             port=self.s.smtp_port,
-            start_tls=True,
+            use_tls=implicit_tls,
+            start_tls=not implicit_tls,
             username=self.s.smtp_username,
             password=self.s.smtp_password.get_secret_value() if self.s.smtp_password else None,
             timeout=20,
@@ -91,8 +93,9 @@ async def raise_alert(
 
     if not alert.suppressed:
         recipients = (await db.execute(
-            select(User.email).where(User.org_id == site.org_id)
-        )).scalars().all()
+            select(User.email).where(User.org_id == site.org_id,
+                                     User.email_verified_at.is_not(None))
+        )).scalars().all()  # never email an address nobody has confirmed
         link = f"{settings.base_url.rstrip('/')}/sites/{site.id}"
         errors = []
         for to in recipients:

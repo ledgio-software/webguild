@@ -116,6 +116,11 @@ async def end_session(db: AsyncSession, token: str | None) -> None:
         await db.commit()
 
 
+async def end_all_sessions(db: AsyncSession, user: User) -> None:
+    """Log the user out everywhere (after a password reset). Caller commits."""
+    await db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+
+
 # ------------------------------------------------------------------------------ rate limit
 
 

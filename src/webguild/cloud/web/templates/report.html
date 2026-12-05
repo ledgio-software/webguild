@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}Security report for {{ scan.host }}{% endblock %}
+{% block head %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Security report for {{ scan.host }}</h1>
+  <p><small>{{ scan.url }}</small></p>
+</hgroup>
+
+{% if scan.status in ("queued", "running") %}
+  {% include "partials/report_status.html" %}
+{% elif scan.status == "failed" %}
+  <article class="flash flash-error">
+    <p>We could not finish this scan{% if scan.error == "The scan took too long." %} in time{% endif %}.
+      Please <a href="/scan?url={{ scan.url|urlencode }}">try again</a>.</p>
+  </article>
+{% else %}
+  <article class="grade-card">
+    <div class="grade grade-{{ scan.grade|replace('+', 'plus') }}" aria-label="Grade {{ scan.grade }}">{{ scan.grade }}</div>
+    <div>
+      <p><strong>{{ summary }}</strong></p>
+      <p>
+        {% for sev in ["critical", "high", "medium", "low"] %}
+          {% if scan.counts.get(sev) %}{{ m.severity(sev) }} {{ scan.counts[sev] }} &nbsp;{% endif %}
+        {% endfor %}
+        {% if not scan.findings %}No problems found.{% endif %}
+      </p>
+      <p><small>Scanned {{ scan.finished_at|ago }}. Score {{ scan.score }}/100.
+        Share: <code>{{ share_url }}</code></small></p>
+    </div>
+  </article>
+
+  {% if scan.findings %}
+  <h2>What we found</h2>
+  {% for f in scan.findings %}
+    <details class="finding"{% if loop.first %} open{% endif %}>
+      <summary>{{ m.severity(f.severity) }} <strong>{{ f.title }}</strong></summary>
+      <p>{{ f.detail }}</p>
+      {% if f.why %}<p><strong>Why it matters:</strong> {{ f.why }}</p>{% endif %}
+      {% if f.fix %}<p><strong>How to fix it:</strong> {{ f.fix }}</p>{% endif %}
+      <p><small>Check {{ f.check_id }}</small></p>
+    </details>
+  {% endfor %}
+  {% endif %}
+
+  <article>
+    <h3>Keep watching it</h3>
+    <p>This was a one-time check of what any browser can see. With a free account we check
+      the site every week, watch its uptime every 15 minutes, and email you when something
+      breaks.</p>
+    {% if current %}
+      <a href="/sites" role="button">Add it to your sites</a>
+    {% else %}
+      <a href="/signup" role="button">Monitor this site for free</a>
+    {% endif %}
+    <a href="/scan" role="button" class="secondary outline">Scan another site</a>
+  </article>
+{% endif %}
+{% endblock %}

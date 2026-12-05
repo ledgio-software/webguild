@@ -64,6 +64,11 @@ class ScannerConfig(BaseModel):
         default="https://cloudflare-dns.com/dns-query",
         description="Fallback when the system DNS server fails. Set to null to disable.",
     )
+    public_only: bool = Field(
+        default=False,
+        description="Only connect to public internet addresses on web ports (the cloud sets "
+                    "this; see scanner/guard.py).",
+    )
 
 
 class Config(BaseModel):

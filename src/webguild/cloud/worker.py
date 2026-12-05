@@ -20,10 +20,11 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from webguild.cloud.alerts import Mailer, raise_alert
 from webguild.cloud.db import Database
-from webguild.cloud.models import FindingRow, Organization, Scan, Site
+from webguild.cloud.models import FindingRow, Organization, PublicScan, Scan, Site
 from webguild.cloud.plans import get_plan
 from webguild.cloud.settings import CloudSettings
 from webguild.core.config import ScannerConfig, SiteConfig
+from webguild.core.grade import grade
 from webguild.core.models import Severity, utcnow
 from webguild.scanner.engine import scan
 from webguild.scanner.network import Network
@@ -35,6 +36,10 @@ UPTIME_LEASE = timedelta(minutes=5)
 RETRY_FAILED_SCAN = timedelta(hours=1)
 OUR_NETWORK_RECHECK = timedelta(minutes=1)
 SERIOUS = Severity.HIGH.rank
+PUBLIC_SCAN_TIMEOUT = timedelta(minutes=10)
+PUBLIC_SCAN_KEEP = timedelta(days=30)
+# What a public report shows. No evidence: only what any visitor could see for themselves.
+PUBLIC_FINDING_FIELDS = {"check_id", "severity", "title", "detail", "why", "fix"}
 
 Sleeper = Callable[[float], Awaitable[Any]]
 
@@ -63,11 +68,13 @@ class Worker:
         self.db = db
         self.settings = settings
         self.mailer = mailer
-        self.scanner_config = scanner_config or ScannerConfig()
+        self.scanner_config = scanner_config or settings.scanner_config()
         self.net = network or Network(self.scanner_config)
         self._own_network = network is None
         self._sleep = sleep
         self._limit = asyncio.Semaphore(settings.worker_concurrency)
+        self._public_limit = asyncio.Semaphore(settings.public_scan_concurrency)
+        self._last_housekeeping = 0.0
         self._online_cache: tuple[float, bool] | None = None
 
     async def aclose(self) -> None:
@@ -102,11 +109,22 @@ class Worker:
                 except Exception:
                     log.exception("job failed")
 
+        public_ids = await self._claim_public_scans(now)
+
+        async def public(job: Awaitable[None]) -> None:
+            async with self._public_limit:
+                try:
+                    await job
+                except Exception:
+                    log.exception("public scan failed")
+
         await asyncio.gather(
             *(limited(self.run_uptime(i)) for i in uptime_ids),
             *(limited(self.run_scan(i)) for i in scan_ids),
+            *(public(self.run_public_scan(i)) for i in public_ids),
         )
-        return {"uptime": len(uptime_ids), "scans": len(scan_ids)}
+        await self._housekeeping(now)
+        return {"uptime": len(uptime_ids), "scans": len(scan_ids), "public": len(public_ids)}
 
     async def _claim_due(
         self, column: InstrumentedAttribute[datetime], now: datetime, lease: timedelta, limit: int
@@ -127,6 +145,41 @@ class Worker:
                     claimed.append(site_id)
             await s.commit()
         return claimed
+
+    async def _claim_public_scans(self, now: datetime) -> list[str]:
+        async with self.db.session() as s:
+            queued = (await s.execute(
+                select(PublicScan.id).where(PublicScan.status == "queued")
+                .order_by(PublicScan.requested_at).limit(self.settings.public_scan_concurrency)
+            )).scalars().all()
+            claimed = []
+            for scan_id in queued:
+                res = await s.execute(
+                    update(PublicScan)
+                    .where(PublicScan.id == scan_id, PublicScan.status == "queued")
+                    .values(status="running", started_at=now)
+                    .execution_options(synchronize_session=False)
+                )
+                if res.rowcount == 1:  # type: ignore[attr-defined]
+                    claimed.append(scan_id)
+            await s.commit()
+        return claimed
+
+    async def _housekeeping(self, now: datetime) -> None:
+        """Every few minutes: give up on stuck public scans, delete old ones."""
+        if time.monotonic() - self._last_housekeeping < 300:
+            return
+        self._last_housekeeping = time.monotonic()
+        async with self.db.session() as s:
+            await s.execute(
+                update(PublicScan)
+                .where(PublicScan.status == "running",
+                       PublicScan.started_at < now - PUBLIC_SCAN_TIMEOUT)
+                .values(status="failed", finished_at=now, error="The scan took too long.")
+            )
+            await s.execute(delete(PublicScan).where(
+                PublicScan.requested_at < now - PUBLIC_SCAN_KEEP))
+            await s.commit()
 
     # ------------------------------------------------------------------ uptime
 
@@ -278,4 +331,32 @@ class Worker:
                     Scan.id != site.last_scan_id,
                 )
             )
+            await s.commit()
+
+    async def run_public_scan(self, scan_id: str) -> None:
+        """Basic checks only (never deep): the person asking may not own the site."""
+        async with self.db.session() as s:
+            row = await s.get(PublicScan, scan_id)
+            if row is None:
+                return
+            try:
+                report = await scan([SiteConfig(name=row.host, url=row.url, deep=False)],
+                                    self.scanner_config, network=self.net)
+            except Exception as exc:
+                log.exception("public scan of %s failed", row.url)
+                row.status, row.finished_at = "failed", utcnow()
+                row.error = f"{exc.__class__.__name__}: {exc}"
+                await s.commit()
+                return
+            findings = sorted(report.sites[0].findings,
+                              key=lambda f: (-f.severity.rank, f.check_id))
+            result = grade(findings)
+            counts: dict[str, int] = {}
+            for f in findings:
+                counts[f.severity.value] = counts.get(f.severity.value, 0) + 1
+            row.findings = [f.model_dump(mode="json", include=PUBLIC_FINDING_FIELDS)
+                            for f in findings]
+            row.counts = counts
+            row.grade, row.score = result.letter, result.score
+            row.status, row.finished_at = "done", utcnow()
             await s.commit()

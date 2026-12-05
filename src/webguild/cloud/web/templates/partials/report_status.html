@@ -1,0 +1,8 @@
+<article id="report-status" aria-busy="true"
+         hx-get="/report/{{ scan.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML">
+  {% if scan.status == "queued" %}
+    Waiting for a free scanner. This usually takes a few seconds.
+  {% else %}
+    Scanning {{ scan.host }}. This takes up to a minute.
+  {% endif %}
+</article>

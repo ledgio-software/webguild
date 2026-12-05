@@ -3,6 +3,7 @@
 {% block content %}
 <article class="narrow">
   <h1>{{ message }}</h1>
+  {% if forgot_link %}<p><a href="/forgot-password">Send me a new link</a></p>{% endif %}
   <p><a href="/">Go to your sites</a></p>
 </article>
 {% endblock %}

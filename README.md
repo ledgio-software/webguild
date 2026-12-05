@@ -57,6 +57,25 @@ pip install -e ".[cloud,dev]"
 webguild-cloud web                  # dashboard on http://127.0.0.1:8000
 webguild-cloud worker               # in a second terminal: scans, uptime, alerts
 webguild-cloud set-plan you@example.com pro   # change a plan (until billing exists)
+webguild-cloud send-test-email you@example.com  # check the SMTP settings
+webguild-cloud make-admin you@example.com   # staff access to /admin (--remove to undo)
+webguild-cloud migrate              # bring the database up to date (once per deploy)
+webguild-cloud make-migration "add x"   # after changing cloud/models.py; review the file
+```
+
+The public scan page is at `/scan` (where visitors land when not logged in).
+
+**Email** goes through any SMTP server. To start, a Gmail or Google Workspace account with an
+[app password](https://myaccount.google.com/apppasswords) is enough (about 500 emails a day);
+move to a sending service (Amazon SES, Postmark, Brevo) when there are more users: only the
+settings change. Example `.env`:
+
+```ini
+WEBGUILD_SMTP_HOST=smtp.gmail.com
+WEBGUILD_SMTP_PORT=587
+WEBGUILD_SMTP_USERNAME=you@gmail.com
+WEBGUILD_SMTP_PASSWORD=your-16-letter-app-password
+WEBGUILD_SMTP_FROM=WebGuild <you@gmail.com>
 ```
 
 Settings come from `WEBGUILD_*` environment variables or a `.env` file:
@@ -66,8 +85,11 @@ Settings come from `WEBGUILD_*` environment variables or a `.env` file:
 | `WEBGUILD_DATABASE_URL` | `sqlite+aiosqlite:///./webguild-dev.db` | Production: `postgresql+asyncpg://user:pass@host/db` |
 | `WEBGUILD_BASE_URL` | `http://localhost:8000` | Used in alert email links |
 | `WEBGUILD_SECURE_COOKIES` | `false` | **Set `true` in production** (HTTPS) |
-| `WEBGUILD_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM` | none | Without a host, emails are printed to the worker log |
+| `WEBGUILD_SMTP_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM` | none | Without a host, emails are printed to the log. Port 587 uses STARTTLS, 465 uses TLS |
 | `WEBGUILD_WORKER_POLL_SECONDS` | `15` | How often the worker looks for due work |
+| `WEBGUILD_AUTO_MIGRATE` | `true` | Migrate on start. **Set `false` in production** and run `migrate` per deploy |
+| `WEBGUILD_PUBLIC_SCANS_PER_HOUR` | `10` | Public scans per visitor IP |
+| `WEBGUILD_ALLOW_PRIVATE_ADDRESSES` | `false` | Development only: let the cloud check `localhost` and private networks |
 
 How it works:
 
@@ -82,9 +104,28 @@ How it works:
 - **Our own security.** Argon2id passwords, server-side sessions, CSRF tokens on every form,
   login rate limiting, strict CSP with per-request nonces, no third-party scripts. A test runs
   WebGuild's scanner against the dashboard.
+- **Email links.** New users confirm their email before adding sites, and alerts only go to
+  confirmed addresses. "Forgot password" sends a one-hour, single-use link; resetting logs out
+  every other device. The answer is the same whether or not an account exists. Only token
+  hashes are stored.
+- **Public addresses only (SSRF protection).** The cloud fetches addresses strangers type in,
+  so `scanner/guard.py` checks every connection, redirects included: the name is resolved
+  once, every address must be on the public internet, only web ports (80, 443, 8080, 8443)
+  are allowed, and we connect to exactly the address we checked. In production, also block
+  `169.254.169.254` and private ranges in the server's outbound firewall as a second layer.
+- **Public scan page.** Basic checks only, never deep; an A+ to F grade (`core/grade.py`);
+  10 scans per hour per visitor; the same address within 10 minutes reuses the result;
+  reports have unguessable links, are not indexed by search engines, and are deleted after
+  30 days. Visitors' IP addresses are not stored.
+- **Migrations** (Alembic, in `cloud/migrations/`). A test checks that the migrations build
+  exactly the schema in `models.py`, and that downgrading works.
 
-Not yet: email verification at signup, database migrations (Alembic), the public
-"scan your site" page, admin back office, billing.
+- **Admin back office** (`/admin`, staff only; others get "not found"). Overview numbers,
+  customer search by name, email or website, plan changes, confirming an email by hand,
+  logging a user out everywhere, and a problems page (sites down, failed scans, email
+  errors). Every view of a customer's account and every change goes to the audit log.
+
+Not yet: two-factor login for staff, data export and account deletion, team members, billing.
 
 ## Layout
 

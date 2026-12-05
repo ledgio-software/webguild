@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Customers · Admin{% endblock %}
+{% block content %}
+{% include "admin/_nav.html" %}
+<form method="get" action="/admin/orgs">
+  <fieldset role="group">
+    <input name="q" value="{{ q }}" placeholder="Search by name, email or website" aria-label="Search">
+    <button type="submit">Search</button>
+  </fieldset>
+</form>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Customer</th><th>Plan</th><th>Users</th><th>Sites</th><th>Joined</th></tr></thead>
+  <tbody>
+  {% for org, users, sites in rows %}
+    <tr>
+      <td><a href="/admin/orgs/{{ org.id }}">{{ org.name }}</a></td>
+      <td>{{ plans[org.plan].label if org.plan in plans else org.plan }}</td>
+      <td>{{ users }}</td>
+      <td>{{ sites }}</td>
+      <td><small>{{ org.created_at|ago }}</small></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5">No customers found.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

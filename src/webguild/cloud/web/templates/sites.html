@@ -34,7 +34,9 @@
 <article>
   <h2>Add a site</h2>
   {% if add_error %}<p class="error" role="alert">{{ add_error }}</p>{% endif %}
-  {% if can_add %}
+  {% if not current.user.email_verified_at %}
+  <p>Confirm your email first (see the message above), then add your site here.</p>
+  {% elif can_add %}
   <form method="post" action="/sites">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     <div class="grid">

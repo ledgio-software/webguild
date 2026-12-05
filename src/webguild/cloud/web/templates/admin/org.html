@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}{{ org.name }} · Admin{% endblock %}
+{% block content %}
+{% include "admin/_nav.html" %}
+<hgroup>
+  <h1>{{ org.name }}</h1>
+  <p>Joined {{ org.created_at|when }} · ID <code>{{ org.id }}</code></p>
+</hgroup>
+
+<article>
+  <form method="post" action="/admin/orgs/{{ org.id }}/plan">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <fieldset role="group">
+      <select name="plan" aria-label="Plan">
+        {% for key, p in plans.items() %}
+          <option value="{{ key }}"{% if key == org.plan %} selected{% endif %}>{{ p.label }} plan</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Change plan</button>
+    </fieldset>
+  </form>
+</article>
+
+<h2>Users</h2>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Email</th><th>Role</th><th>Email confirmed</th><th>Last login</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+    <tr>
+      <td>{{ u.email }}{% if u.name %}<br><small>{{ u.name }}</small>{% endif %}</td>
+      <td>{{ u.role }}{% if u.is_admin %} · staff{% endif %}</td>
+      <td>
+        {% if u.email_verified_at %}{{ u.email_verified_at|when }}{% else %}
+        <form method="post" action="/admin/orgs/{{ org.id }}/users/{{ u.id }}/confirm-email" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Confirm</button>
+        </form>{% endif %}
+      </td>
+      <td><small>{{ u.last_login_at|ago }}</small></td>
+      <td>
+        <form method="post" action="/admin/orgs/{{ org.id }}/users/{{ u.id }}/logout" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Log out everywhere</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Sites</h2>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>Site</th><th>Uptime</th><th>Security</th><th>Last scan</th><th>Verified</th></tr></thead>
+  <tbody>
+  {% for s in sites %}
+    <tr>
+      <td><strong>{{ s.name }}</strong><br><small>{{ s.url }}</small></td>
+      <td>{{ m.uptime(s) }}{% if s.last_uptime_error %}<br><small>{{ s.last_uptime_error }}</small>{% endif %}</td>
+      <td>{% if s.last_scan_at %}{{ m.severity(s.worst) }}{% else %}<small>Pending</small>{% endif %}</td>
+      <td><small>{{ s.last_scan_at|ago }}</small></td>
+      <td>{{ s.verify_method or 'No' }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5">No sites.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Recent alerts</h2>
+<div class="overflow-auto">
+<table>
+  <thead><tr><th>When</th><th>Alert</th><th>Sent</th></tr></thead>
+  <tbody>
+  {% for a in alerts %}
+    <tr>
+      <td><small>{{ a.created_at|when }}</small></td>
+      <td>{{ m.severity(a.severity) }} {{ a.subject }}</td>
+      <td>{% if a.suppressed %}Paused{% elif a.error %}<span class="error">{{ a.error }}</span>{% elif a.sent_at %}Yes{% else %}No{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="3">No alerts.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Staff actions on this account</h2>
+{% include "admin/_audit_table.html" with context %}
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+{% include "admin/_nav.html" %}
+<div class="stats">
+  <article><small>Customers</small><strong>{{ stats.orgs }}</strong><small>+{{ stats.signups_24h }} today</small></article>
+  <article><small>Users</small><strong>{{ stats.users }}</strong><small>{{ stats.unconfirmed }} not confirmed</small></article>
+  <article><small>Sites</small><strong>{{ stats.sites }}</strong>
+    <small>{% if stats.down %}<a href="/admin/problems" class="error">{{ stats.down }} down</a>{% else %}none down{% endif %}</small></article>
+  <article><small>Scans, 24 h</small><strong>{{ stats.scans_24h }}</strong>
+    <small>{% if stats.failed_24h %}<a href="/admin/problems" class="error">{{ stats.failed_24h }} failed</a>{% else %}none failed{% endif %}</small></article>
+  <article><small>Public scans, 24 h</small><strong>{{ stats.public_24h }}</strong><small>&nbsp;</small></article>
+  <article><small>Alerts, 24 h</small><strong>{{ stats.alerts_24h }}</strong>
+    <small>{% if stats.email_errors_24h %}<a href="/admin/problems" class="error">{{ stats.email_errors_24h }} email errors</a>{% else %}no email errors{% endif %}</small></article>
+</div>
+<h2>Plans</h2>
+<table>
+  <thead><tr><th>Plan</th><th>Customers</th></tr></thead>
+  <tbody>
+  {% for key, p in all_plans.items() %}
+    <tr><td>{{ p.label }}</td><td>{{ plans.get(key, 0) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
