@@ -30,6 +30,7 @@ from webguild.scanner.guard import (
     guarded_transport,
     resolve_public,
 )
+from webguild.scanner.pqtls import NeedMore, PqAnswer, client_hello, parse_reply
 
 # --------------------------------------------------------------------------- HTTP
 
@@ -101,11 +102,6 @@ class TlsInfo:
     cipher: str | None = None
     group: str | None = None  # negotiated key-exchange group, if the runtime can tell
     cert: CertInfo | None = None
-
-
-def client_supports_pq() -> bool:
-    """True when this Python can both offer and report post-quantum key exchange."""
-    return ssl.OPENSSL_VERSION_INFO >= (3, 5) and hasattr(ssl.SSLObject, "group")
 
 
 def parse_certificate(der: bytes) -> CertInfo:
@@ -258,6 +254,68 @@ class Network:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(writer.wait_closed(), timeout=2)
 
+    async def pq_probe(self, host: str, port: int = 443) -> PqAnswer:
+        """Ask the server whether it accepts post-quantum key exchange (see pqtls)."""
+        address = host
+        try:
+            if self.settings.public_only:
+                address = (await resolve_public(host, port, self.settings.timeout_seconds))[0]
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(address, port), timeout=self.settings.timeout_seconds)
+        except (BlockedAddress, OSError, TimeoutError) as exc:
+            return PqAnswer("error", detail=f"could not connect: {exc}")
+        try:
+            writer.write(client_hello(host))
+            await writer.drain()
+            data = b""
+            deadline = asyncio.get_running_loop().time() + self.settings.timeout_seconds
+            while len(data) < 65_536:
+                left = deadline - asyncio.get_running_loop().time()
+                chunk = await asyncio.wait_for(reader.read(16_384), timeout=max(left, 0.1))
+                if not chunk:
+                    break
+                data += chunk
+                try:
+                    return parse_reply(data)
+                except NeedMore:
+                    continue
+            return PqAnswer("error", detail="the server closed the connection")
+        except (OSError, TimeoutError) as exc:
+            return PqAnswer("error", detail=f"no answer: {exc or 'timed out'}")
+        finally:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(writer.wait_closed(), timeout=2)
+
+    async def records(self, name: str, rtype: str) -> list[str] | None:
+        """NS or MX records as host names (lower case, no trailing dot), sorted; [] if none
+        exist, None if DNS could not be queried. Falls back to DNS over HTTPS like txt()."""
+        if not self._system_dns_broken:
+            try:
+                answer = await self._resolver.resolve(name, rtype)
+            except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+                return []
+            except dns.exception.DNSException:
+                self._system_dns_broken = True
+            else:
+                return sorted({_host(r.to_text()) for r in answer})
+        if not self.settings.dns_over_https:
+            return None
+        try:
+            resp = await self.client.get(
+                self.settings.dns_over_https, params={"name": name, "type": rtype},
+                headers={"Accept": "application/dns-json"})
+            data = resp.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        if data.get("Status") == 3:
+            return []
+        if data.get("Status") != 0:
+            return None
+        wanted = {"NS": 2, "MX": 15}.get(rtype)
+        return sorted({_host(a.get("data", "")) for a in data.get("Answer", [])
+                       if wanted is None or a.get("type") == wanted})
+
     async def txt(self, name: str) -> list[str] | None:
         """TXT records for a name; [] if none exist, None if DNS could not be queried.
 
@@ -303,3 +361,8 @@ class Network:
 
 
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def _host(record: str) -> str:
+    """"10 mx1.example.com." or "ns1.example.com." -> the host name."""
+    return record.split()[-1].rstrip(".").lower() if record.split() else ""

@@ -81,6 +81,8 @@ class SiteReport(BaseModel):
     duration_ms: int = 0
     findings: list[Finding] = Field(default_factory=list)
     checks: list[CheckRun] = Field(default_factory=list)
+    # What checks observed for the caller to remember (e.g. DNS records), not problems.
+    facts: dict[str, Any] = Field(default_factory=dict)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

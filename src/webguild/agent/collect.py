@@ -1,4 +1,5 @@
-"""Gather a report: health, disks, watched services, one local address, Windows protection.
+"""Gather a report: health, disks, watched services, one local address, Windows protection,
+and what the local SSH server offers.
 
 Every probe has a time limit and never raises: a probe that fails reports "unknown".
 """
@@ -16,6 +17,7 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 import psutil
@@ -27,8 +29,13 @@ from webguild.core.agent_report import (
     LocalUrl,
     Report,
     Service,
+    SshInfo,
     WindowsInfo,
 )
+
+if TYPE_CHECKING:
+    from webguild.agent.events import EventWatch
+    from webguild.agent.netguard import NetGuard
 
 log = logging.getLogger("webguild.agent")
 
@@ -205,11 +212,82 @@ class UpdateChecker:
             self._busy = False
 
 
+# ------------------------------------------------------------------------------ SSH
+
+# Post-quantum hybrid key exchange in OpenSSH: sntrup761 since 9.0 (default), ML-KEM since 9.9.
+PQ_KEX = ("mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com")
+
+
+def parse_kexinit(payload: bytes) -> list[str]:
+    """The key-exchange names from an SSH_MSG_KEXINIT payload (RFC 4253 7.1)."""
+    if not payload or payload[0] != 20 or len(payload) < 21:
+        raise ValueError("not a KEXINIT message")
+    length = int.from_bytes(payload[17:21], "big")
+    names = payload[21:21 + length]
+    if len(names) != length:
+        raise ValueError("short KEXINIT")
+    return [n for n in names.decode("ascii", "replace").split(",") if n][:40]
+
+
+def ssh_info(host: str = "127.0.0.1", port: int = 22, timeout: float = 3.0) -> SshInfo | None:
+    """What the local SSH server offers. None if nothing answers on the port.
+
+    Reads only the server's greeting and its list of algorithms, the first things any
+    client sees; it never logs in.
+    """
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            data = b""
+            while b"\n" not in data or not any(
+                    line.startswith(b"SSH-") for line in data.split(b"\n")[:-1]):
+                chunk = sock.recv(1024)
+                if not chunk or len(data) > 8192:
+                    return None
+                data += chunk
+            lines = data.split(b"\n")
+            index = next(i for i, line in enumerate(lines) if line.startswith(b"SSH-"))
+            banner = lines[index].rstrip(b"\r").decode("ascii", "replace")
+            rest = b"\n".join(lines[index + 1:])
+            sock.sendall(f"SSH-2.0-WebGuildAgent_{__version__}\r\n".encode())
+            while len(rest) < 5 or len(rest) < 4 + int.from_bytes(rest[:4], "big"):
+                if len(rest) > 64_000:
+                    return None
+                chunk = sock.recv(16_384)
+                if not chunk:
+                    return None
+                rest += chunk
+            length, padding = int.from_bytes(rest[:4], "big"), rest[4]
+            kex = parse_kexinit(rest[5:4 + length - padding])
+    except (OSError, ValueError, StopIteration):
+        return None
+    software = banner.split("-", 2)[2].split(" ")[0] if banner.count("-") >= 2 else ""
+    return SshInfo(software=software[:100], kex=[k[:64] for k in kex],
+                   pq_kex=any(k in PQ_KEX for k in kex))
+
+
+class SshChecker:
+    """SSH settings rarely change, so the server is asked once every 6 hours."""
+
+    EVERY = 6 * 3600
+
+    def __init__(self) -> None:
+        self.info: SshInfo | None = None
+        self._last = 0.0
+
+    def get(self) -> SshInfo | None:
+        if not self._last or time.monotonic() - self._last >= self.EVERY:
+            self._last = time.monotonic()
+            self.info = ssh_info()
+        return self.info
+
+
 # ------------------------------------------------------------------------------ report
 
 
 def collect(config: AgentConfig, updates: UpdateChecker | None = None,
-            cpu_sample: float = 1.0) -> Report:
+            cpu_sample: float = 1.0, ssh: SshChecker | None = None,
+            net: NetGuard | None = None, events: EventWatch | None = None) -> Report:
     windows = None
     if sys.platform == "win32":
         on, age = defender()
@@ -231,4 +309,7 @@ def collect(config: AgentConfig, updates: UpdateChecker | None = None,
                   for n in config.services[:50]],
         local_url=check_local_url(config.local_url) if config.local_url else None,
         windows=windows,
+        ssh=ssh.get() if ssh else ssh_info(),
+        network=net.collect() if net else None,
+        security=events.collect(config) if events else None,
     )

@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block title %}Alerts{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Where alerts go</h1>
+  <p>Everyone in your team who has confirmed their email gets alerts by email. Add WhatsApp numbers and team chats here too.</p>
+</hgroup>
+
+{% if new_secret %}
+<article class="flash flash-success">
+  <p><strong>Webhook added.</strong> Its signing secret, shown only now:</p>
+  <p><code class="pulse-url">{{ new_secret }}</code></p>
+  <p><small>Use it to check that messages really come from WebGuild (see "Webhook format" below).</small></p>
+</article>
+{% endif %}
+
+{% for c in channels %}
+<article class="channel">
+  <header>
+    <strong>{{ c.name }}</strong> <small class="muted">{{ kinds[c.kind].label }} · {{ c.target_hint }}</small>
+    {% if not c.verified_at %}<span class="badge sev-medium">Waiting for the code</span>
+    {% elif c.kind not in allowed %}<span class="badge sev-medium">Not in your plan</span>
+    {% elif not c.enabled %}<span class="badge sev-info">Off</span>
+    {% else %}<span class="badge sev-ok">On</span>{% endif %}
+  </header>
+  {% if c.last_error %}<p class="error"><small>{{ c.last_error }}</small></p>{% endif %}
+  {% if not c.verified_at %}
+    <form method="post" action="/channels/{{ c.id }}/verify" class="grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code from WhatsApp" required>
+      <button type="submit">Confirm</button>
+    </form>
+    <form method="post" action="/channels/{{ c.id }}/resend" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" class="secondary outline">Send a new code</button>
+    </form>
+  {% else %}
+    <form method="post" action="/channels/{{ c.id }}/settings" class="grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Send
+        <select name="min_severity">{% for key, label in severities.items() %}<option value="{{ key }}"{% if key == c.min_severity %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      </label>
+      <label><input type="checkbox" role="switch" name="enabled"{% if c.enabled %} checked{% endif %}> On</label>
+      <button type="submit" class="secondary">Save</button>
+    </form>
+    <p><small>{% if c.last_sent_at %}Last message {{ c.last_sent_at|ago }}.{% else %}Nothing sent yet.{% endif %}</small></p>
+  {% endif %}
+  <footer class="decide">
+    {% if c.verified_at %}
+    <form method="post" action="/channels/{{ c.id }}/test" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" class="secondary outline">Send a test</button>
+    </form>
+    {% endif %}
+    <button class="danger outline" hx-post="/channels/{{ c.id }}/delete" hx-confirm="Remove {{ c.name }}?">Remove</button>
+  </footer>
+</article>
+{% endfor %}
+
+<article>
+  <h2>Add a channel</h2>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/channels">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="grid">
+      <label>Send to
+        <select name="kind" required>
+          {% for key, k in kinds.items() %}
+          <option value="{{ key }}"{% if key == form.kind %} selected{% endif %}{% if key not in allowed %} disabled{% endif %}>{{ k.label }}{% if key not in allowed %} ({{ 'Pro' if k.feature == 'whatsapp' else 'Agency' }} plan){% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Name (optional)
+        <input name="name" maxlength="200" placeholder="e.g. Ops channel, Kofi's phone" value="{{ form.name or '' }}">
+      </label>
+    </div>
+    <label>Number or webhook address
+      <input name="target" required maxlength="2000" placeholder="+233 24 123 4567, or https://hooks.slack.com/…" value="{{ form.target or '' }}">
+    </label>
+    <label>Send
+      <select name="min_severity">{% for key, label in severities.items() %}<option value="{{ key }}"{% if key == (form.min_severity or 'medium') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    </label>
+    <button type="submit">Add</button>
+  </form>
+  <details>
+    <summary>Where do I find a webhook address?</summary>
+    <ul>{% for key, k in kinds.items() if key != 'whatsapp' %}<li><strong>{{ k.label }}:</strong> {{ k.help }}</li>{% endfor %}</ul>
+  </details>
+  {% if not allowed %}<p><small>WhatsApp alerts come with the Pro plan, and team chat webhooks with the Agency plan.</small></p>{% endif %}
+  {% if not whatsapp_live %}<p><small class="muted">Development: WhatsApp messages are written to the server log.</small></p>{% endif %}
+</article>
+
+<section>
+  <h2>Recent messages</h2>
+  {% if deliveries %}
+  <table>
+    <tbody>
+    {% for d in deliveries %}
+      <tr>
+        <td>{% if d.status == "sent" %}<span class="badge sev-ok">Sent</span>{% elif d.status == "failed" %}<span class="badge sev-critical">Failed</span>{% else %}<span class="badge sev-info">{{ 'Retrying' if d.attempts else 'Queued' }}</span>{% endif %}</td>
+        <td><small>{{ channel_names.get(d.channel_id, '') }}</small></td>
+        <td>{{ 'Confirmation code' if d.purpose == 'code' else d.subject }}{% if d.error %}<br><small class="muted">{{ d.error }}</small>{% endif %}</td>
+        <td><small>{{ d.created_at|ago }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No messages yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <details>
+    <summary>Webhook format (for developers)</summary>
+    <p>We send a <code>POST</code> with JSON like this, and retry for about an hour if your server doesn't answer with a 2xx status:</p>
+    <pre><code>{"type": "alert", "id": "…", "kind": "down", "severity": "high",
+ "subject": "Shop is down", "body": "…", "link": "https://…/sites/…",
+ "created_at": "2026-12-05T10:00:00+00:00"}</code></pre>
+    <p>Check the signature: <code>X-WebGuild-Signature</code> is <code>sha256=</code> + the HMAC-SHA256, keyed with your signing secret, of <code>X-WebGuild-Timestamp</code> + <code>"."</code> + the raw body. Reject messages more than 5 minutes old.</p>
+    <pre><code>import hashlib, hmac, time
+def is_from_webguild(secret, timestamp, body, signature):
+    expected = "sha256=" + hmac.new(secret.encode(), timestamp.encode() + b"." + body,
+                                    hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature) and abs(time.time() - int(timestamp)) &lt; 300</code></pre>
+  </details>
+</section>
+{% endblock %}

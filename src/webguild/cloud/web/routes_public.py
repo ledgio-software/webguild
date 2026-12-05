@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Form, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from webguild.cloud import pulse
 from webguild.cloud.models import PublicScan
 from webguild.cloud.tenancy import NotFound
 from webguild.cloud.web.deps import DB, MaybeUser, any_csrf, app_state, client_ip, target_problem
@@ -137,3 +138,20 @@ async def privacy(request: Request, current: MaybeUser) -> Response:
 async def scanner_info(request: Request, current: MaybeUser) -> Response:
     return render(request, "legal/scanner.html", {"s": app_state(request).settings,
                                                   "user_agent": USER_AGENT})
+
+
+@router.get("/status")
+async def status_page(request: Request, db: DB, current: MaybeUser) -> Response:
+    """WebGuild's own health, for customers who wonder whether a quiet inbox means all is well."""
+    parts = await pulse.our_status(db, utcnow(), app_state(request).settings.worker_poll_seconds)
+    worst = "down" if any(p["state"] == "down" for p in parts) else (
+        "slow" if any(p["state"] == "slow" for p in parts) else "up")
+    return render(request, "status.html", {"parts": parts, "worst": worst,
+                                           "checked": utcnow()})
+
+
+@router.get("/status.json", include_in_schema=False)
+async def status_json(request: Request, db: DB) -> dict[str, object]:
+    parts = await pulse.our_status(db, utcnow(), app_state(request).settings.worker_poll_seconds)
+    return {"ok": all(p["state"] == "up" for p in parts),
+            "parts": {p["name"]: p["state"] for p in parts}}

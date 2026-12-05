@@ -5,7 +5,13 @@ from __future__ import annotations
 import httpx
 
 from webguild import __version__
-from webguild.core.agent_report import EnrollRequest, EnrollResponse, Report, ReportAnswer
+from webguild.core.agent_report import (
+    EnrollRequest,
+    EnrollResponse,
+    Inventory,
+    Report,
+    ReportAnswer,
+)
 
 
 class AgentError(Exception):
@@ -52,3 +58,15 @@ def send_report(server: str, token: str, report: Report,
         raise Revoked(_error(r))
     r.raise_for_status()
     return ReportAnswer.model_validate_json(r.content)
+
+
+def send_inventory(server: str, token: str, inv: Inventory,
+                   transport: httpx.BaseTransport | None = None) -> None:
+    """Send the installed-package list. Raises Revoked, or httpx errors."""
+    with _client(server, transport) as c:
+        r = c.post("/v1/agent/inventory", content=inv.model_dump_json(),
+                   headers={"Content-Type": "application/json",
+                            "Authorization": f"Bearer {token}"})
+    if r.status_code == 401:
+        raise Revoked(_error(r))
+    r.raise_for_status()

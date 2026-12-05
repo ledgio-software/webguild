@@ -6,6 +6,7 @@
   <h1>{{ agent.name }} {{ m.system_state(agent) }}</h1>
   <p>{% if agent.hostname %}{{ agent.hostname }} · {{ agent.os|capitalize }} {{ agent.os_version }} · agent {{ agent.agent_version }}{% else %}The agent is not connected yet.{% endif %}</p>
 </hgroup>
+{% if agent.over_plan %}<article class="flash flash-info">This system is paused because your account has more than its plan allows. Nothing was deleted: <a href="/billing">upgrade</a> to start it again, or remove another one.</article>{% endif %}
 
 {% if code %}
 <article class="enroll">
@@ -54,7 +55,22 @@ sudo webguild-agent install-service</code></pre>
   <h2>Problems</h2>
   <table><tbody>
   {% for key, p in agent.issues|dictsort %}
-    <tr><td>{{ m.severity(p.severity) }}</td><td>{{ p.text }}</td></tr>
+    <tr><td>{{ m.severity(p.severity) }}</td><td>{{ p.text }}</td>
+      <td>{% if key.startswith("port:") %}
+        <form method="post" action="/systems/{{ agent.id }}/ports/allow" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="key" value="{{ key[5:] }}">
+          <button type="submit" class="secondary outline">It's expected</button>
+        </form>{% elif key.startswith("admin:") %}
+        <form method="post" action="/systems/{{ agent.id }}/admins/allow" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <input type="hidden" name="name" value="{{ key[6:] }}">
+          <button type="submit" class="secondary outline">It's expected</button>
+        </form>{% elif key in ("files_changed", "files_scripts") %}
+        <form method="post" action="/systems/{{ agent.id }}/files/accept" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Accept the changes</button>
+        </form>{% endif %}</td></tr>
   {% endfor %}
   </tbody></table>
 </section>
@@ -96,8 +112,130 @@ sudo webguild-agent install-service</code></pre>
       {% if r.windows.updates_checked_at %}<small>· checked {{ r.windows.updates_checked_at|ago }}</small>{% endif %}</p>
   </article>
   {% endif %}
+  {% if r.ssh %}
+  <article>
+    <header><strong>SSH</strong></header>
+    <p>{{ r.ssh.software or "SSH server" }}:
+      {% if r.ssh.pq_kex %}<span class="badge sev-ok">Quantum-ready</span>{% else %}<span class="badge sev-low">Not quantum-ready</span>{% endif %}</p>
+    <p><small>{% if r.ssh.pq_kex %}Logins use post-quantum key exchange with up-to-date SSH clients.{% else %}Upgrade to OpenSSH 9.0 or newer: it offers post-quantum key exchange by default.{% endif %}</small></p>
+  </article>
+  {% endif %}
 </div>
+{% if r.network %}
+{% set n = r.network %}
+<section>
+  <h2>Network guard</h2>
+  <p><small>Signs of backdoors, traffic redirection (ARP spoofing) and packet sniffing, checked from the machine itself. We never see its traffic.</small></p>
+  <div class="grid">
+    <article>
+      <header><strong>Router</strong></header>
+      {% if n.gateway_changed is none %}<p><small>Couldn't read the router's address on this machine.</small></p>
+      {% elif n.gateway_changed or n.gateway_shared %}<p><span class="badge sev-high">Warning</span> See the problems above.</p>
+      {% else %}<p><span class="badge sev-ok">Normal</span> <small>No sign of traffic being redirected.</small></p>{% endif %}
+    </article>
+    <article>
+      <header><strong>Packet sniffing</strong></header>
+      {% if n.sniffing %}<p><span class="badge sev-medium">Capturing</span> {{ n.sniffing|join(", ") }}</p>
+      {% elif r.os == "linux" %}<p><span class="badge sev-ok">None</span> <small>No network card is capturing other machines' traffic.</small></p>
+      {% else %}<p><small>Checked on Linux only.</small></p>{% endif %}
+    </article>
+  </div>
+  {% set public = n.listeners|selectattr("public")|list %}
+  <details>
+    <summary>Ports open to the network ({{ public|length }})</summary>
+    <table>
+      <thead><tr><th>Port</th><th>Program</th><th></th></tr></thead>
+      <tbody>
+      {% for l in public %}
+        <tr><td>{{ l.port }}</td><td>{{ l.program or "not visible to the agent" }}</td>
+          <td>{% if agent.known_ports is not none and l.key not in agent.known_ports %}<span class="badge sev-medium">New</span>{% endif %}</td></tr>
+      {% else %}<tr><td colspan="3"><small>None.</small></td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% if agent.known_ports is not none and public|rejectattr("key", "in", agent.known_ports)|list %}
+    <form method="post" action="/systems/{{ agent.id }}/ports/allow">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="key" value="*">
+      <button type="submit" class="secondary outline">All of these are expected</button>
+    </form>
+    {% endif %}
+  </details>
+</section>
 {% endif %}
+{% endif %}
+
+{% if info.report and info.report.security %}
+{% set sec = info.report.security %}
+<section>
+  <h2>Security events</h2>
+  <div class="grid">
+    <article>
+      <header><strong>Logins</strong></header>
+      {% if sec.failed_logins is none %}<p><small>The agent can't read the login log. {% if agent.os == "windows" %}Reinstall the service as administrator (it adds read access to the Security log).{% else %}On Debian/Ubuntu, reinstall the service as root (it adds the agent to the adm group); on other systems this isn't available yet.{% endif %}</small></p>
+      {% elif sec.failed_logins >= brute_force %}<p><span class="badge sev-high">Attack</span> {{ sec.failed_logins }} failed logins in the last 15 minutes.</p>
+      {% else %}<p><span class="badge sev-ok">Normal</span> <small>{{ sec.failed_logins }} failed login{{ "s" if sec.failed_logins != 1 }} in the last 15 minutes.</small></p>{% endif %}
+    </article>
+    <article>
+      <header><strong>Administrator accounts</strong></header>
+      {% if sec.admins is none %}<p><small>Couldn't list them on this machine.</small></p>
+      {% else %}<p><small>{% for a in sec.admins %}{{ a }}{% if agent.known_admins is not none and a not in agent.known_admins %} <span class="badge sev-high">New</span>{% endif %}{% if not loop.last %}, {% endif %}{% else %}None found.{% endfor %}</small></p>{% endif %}
+    </article>
+    <article>
+      <header><strong>Website files</strong></header>
+      {% set f = sec.files %}
+      {% if not agent.watch_folder %}<p><small>Not watching a folder. Add your website folder in the settings below.</small></p>
+      {% elif f is none or f.folder != agent.watch_folder or f.baseline != agent.files_baseline %}<p><small>Taking a snapshot of {{ agent.watch_folder }}; changes are reported from the next check.</small></p>
+      {% elif f.error %}<p><span class="badge sev-medium">Problem</span> <small>{{ f.error }}</small></p>
+      {% elif not (f.added_count or f.changed_count or f.removed_count) %}<p><span class="badge sev-ok">Unchanged</span> <small>{{ f.files }} files in {{ f.folder }}.</small></p>
+      {% else %}
+        <p>{% if f.scripts_added %}<span class="badge sev-critical">New scripts</span>{% else %}<span class="badge sev-medium">Changed</span>{% endif %}
+          <small>{{ f.added_count }} added, {{ f.changed_count }} changed, {{ f.removed_count }} removed in {{ f.folder }}.</small></p>
+        <details><summary>Show files</summary>
+          <ul>
+          {% for p in f.scripts_added %}<li><strong>{{ p }}</strong> (new script)</li>{% endfor %}
+          {% for p in f.added if p not in f.scripts_added %}<li>{{ p }} (added)</li>{% endfor %}
+          {% for p in f.changed %}<li>{{ p }} (changed)</li>{% endfor %}
+          {% for p in f.removed %}<li>{{ p }} (removed)</li>{% endfor %}
+          </ul>
+          <form method="post" action="/systems/{{ agent.id }}/files/accept">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <button type="submit" class="secondary outline">These changes are mine: accept them</button>
+          </form>
+        </details>
+      {% endif %}
+    </article>
+  </div>
+</section>
+{% endif %}
+
+<section>
+  <h2>Software updates</h2>
+  {% set inv = agent.inventory %}
+  {% if inv is none %}
+    <p><small>{% if agent.os == "linux" %}The agent sends the list of installed packages within a few minutes of starting.{% else %}Checked on Linux servers (Debian, Ubuntu, Alpine, Rocky, AlmaLinux). On Windows, see "Updates waiting" above.{% endif %}</small></p>
+  {% elif not inv.ecosystem %}
+    <p><small>{{ inv.packages|length }} packages received. We can't match {{ inv.os_id or "this system" }} against the security databases yet.</small></p>
+  {% elif agent.vulns_checked_at is none or agent.vulns is none %}
+    <p><small>{{ inv.packages|length }} packages received; checking them against OSV.dev shortly.</small></p>
+  {% elif not agent.vulns %}
+    <p><span class="badge sev-ok">Up to date</span> <small>None of the {{ inv.packages|length }} packages has a known security hole with an update available. Checked {{ agent.vulns_checked_at|ago }} against OSV.dev.</small></p>
+  {% else %}
+    <p>{{ agent.vulns|length }} package{{ "s" if agent.vulns|length != 1 }} with security updates waiting, out of {{ inv.packages|length }}. <small>Checked {{ agent.vulns_checked_at|ago }} against <a href="https://osv.dev" rel="noopener noreferrer" target="_blank">OSV.dev</a>.</small></p>
+    <p><small>To install them all:
+      {% if inv.ecosystem.startswith(("Debian", "Ubuntu")) %}<code>sudo apt update &amp;&amp; sudo apt upgrade</code>
+      {% elif inv.ecosystem.startswith("Alpine") %}<code>apk update &amp;&amp; apk upgrade</code>
+      {% else %}<code>sudo dnf upgrade --refresh</code>{% endif %}</small></p>
+    <table>
+      <thead><tr><th></th><th>Package</th><th>Installed</th><th>Update to</th><th>Security holes</th></tr></thead>
+      <tbody>
+      {% for v in agent.vulns[:100] %}
+        <tr><td>{{ m.severity(v.severity) }}</td><td>{{ v.package }}</td><td><small>{{ v.version }}</small></td><td><small>{{ v.fixed }}</small></td>
+          <td><small>{% for i in v.ids[:3] %}<a href="https://osv.dev/vulnerability/{{ i }}" rel="noopener noreferrer" target="_blank">{{ i }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if v.count > 3 %} and {{ v.count - 3 }} more{% endif %}<br>{{ v.summary }}</small></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</section>
 
 <section>
   <h2>Recent alerts</h2>
@@ -135,6 +273,10 @@ sudo webguild-agent install-service</code></pre>
         <select name="disk_percent">{% for p in disk_choices %}<option value="{{ p }}"{% if p == agent.disk_percent %} selected{% endif %}>{{ p }}%</option>{% endfor %}</select>
       </label>
     </div>
+    <label>Website folder to watch for changed files (optional)
+      <input name="watch_folder" maxlength="500" placeholder="/var/www/html" value="{{ agent.watch_folder or '' }}">
+      <small>We warn when files change, and urgently when a new script file (.php, .aspx, .jsp…) appears: that is how webshells get in. Only file names are sent, never their contents.</small>
+    </label>
     <button type="submit" class="secondary">Save</button>
   </form>
   <div class="grid">

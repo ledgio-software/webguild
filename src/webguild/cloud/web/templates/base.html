@@ -20,9 +20,10 @@
           <li><a href="/systems">Systems</a></li>
           <li><a href="/heartbeats">Heartbeats</a></li>
           {% if current.user.is_admin %}<li><a href="/admin">Admin</a></li>{% endif %}
+          <li><a href="/channels">Alerts</a></li>
           <li><a href="/team">Team</a></li>
           <li><a href="/account">Account</a></li>
-          <li><small>{{ current.org.name }} · {{ plan.label }} plan</small></li>
+          <li><small>{{ current.org.name }} · <a href="/billing">{{ plan.label }} plan</a></small></li>
           <li>
             <form method="post" action="/logout" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -51,7 +52,7 @@
     {% block content %}{% endblock %}
   </main>
   <footer class="container"><small>WebGuild · security and uptime monitoring for your websites
-    · <a href="/help">Help</a> · <a href="/scanner">Our scanner</a>
+    · <a href="/help">Help</a> · <a href="/status">Status</a> · <a href="/scanner">Our scanner</a>
     · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></small></footer>
 </body>
 </html>

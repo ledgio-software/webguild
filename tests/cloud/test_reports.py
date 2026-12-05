@@ -1,0 +1,135 @@
+"""PDF reports and report branding."""
+
+from __future__ import annotations
+
+import io
+from datetime import timedelta
+
+import pytest
+from PIL import Image
+from sqlalchemy import select, update
+
+from tests.cloud.conftest import ClientFactory, make_site, sign_up
+from webguild.cloud import reports
+from webguild.cloud.db import Database
+from webguild.cloud.models import Alert, FindingDecision, FindingRow, Organization, Scan, Site
+from webguild.core.models import utcnow
+
+
+@pytest.fixture(autouse=True)
+def readable_pdfs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reports, "COMPRESS", False)
+
+
+def png(color: str = "red", size: tuple[int, int] = (40, 20)) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, "PNG")
+    return out.getvalue()
+
+
+async def scanned_site(db: Database, plan: str) -> tuple[str, str]:
+    org_id, site_id = await make_site(db, plan=plan)
+    now = utcnow()
+    async with db.session() as s:
+        scan = Scan(org_id=org_id, site_id=site_id, status="done", started_at=now,
+                    finished_at=now, worst="high")
+        s.add(scan)
+        await s.flush()
+        for check_id, title, sev in [("H1", "No HSTS header", "high"),
+                                     ("E1", f"No DMARC record {chr(0x2013)} spoofing possible", "medium"),
+                                     ("C1", "Cookie without Secure", "low")]:
+            s.add(FindingRow(org_id=org_id, site_id=site_id, scan_id=scan.id,
+                             check_id=check_id, title=title, severity=sev, rank=0,
+                             detail="Found on the home page.", why="Attackers could...",
+                             fix="Add the header in your server settings."))
+        s.add(FindingDecision(org_id=org_id, site_id=site_id, check_id="C1",
+                              title="Cookie without Secure", status="accepted",
+                              note="Only used on http test pages", decided_by="ama@example.com"))
+        await s.execute(update(Site).where(Site.id == site_id).values(
+            last_scan_id=scan.id, last_scan_at=now, created_at=now - timedelta(days=40)))
+        s.add(Alert(org_id=org_id, site_id=site_id, kind="down", severity="high",
+                    subject="Shop is down", body="", created_at=now - timedelta(hours=3)))
+        s.add(Alert(org_id=org_id, site_id=site_id, kind="up", severity="info",
+                    subject="Shop is back up", body="", created_at=now - timedelta(hours=2)))
+        await s.commit()
+    return org_id, site_id
+
+
+async def test_site_report_contents(db: Database) -> None:
+    org_id, site_id = await scanned_site(db, "pro")
+    async with db.session() as s:
+        org = await s.get(Organization, org_id)
+        site = await s.get(Site, site_id)
+        pdf = await reports.site_pdf(s, org, site, utcnow())
+        data = await reports.site_data(s, site, utcnow())
+    assert pdf.startswith(b"%PDF")
+    for text in (b"Security and uptime report: Shop", b"Problems to fix", b"No HSTS header",
+                 b"No DMARC record - spoofing possible", b"Accepted risks",
+                 b"Only used on http test pages", b"Made with WebGuild"):
+        assert text in pdf, text
+    assert data.outages == 1 and timedelta(minutes=59) < data.down_for < timedelta(minutes=61)
+    assert 99.8 < data.uptime_percent < 99.9  # 1 hour of 30 days
+    assert data.grade_letter is not None
+    assert [f.check_id for f in data.open_problems] == ["H1", "E1"]
+
+
+async def test_agency_reports_carry_the_agency_brand(db: Database) -> None:
+    org_id, _ = await scanned_site(db, "agency")
+    async with db.session() as s:
+        org = await s.get(Organization, org_id)
+        org.brand_name, org.brand_color, org.brand_logo = "Kofi Web Studio", "#aa3300", png()
+        pdf = await reports.account_pdf(s, org, utcnow())
+    assert b"Kofi Web Studio" in pdf and b"Made with WebGuild" not in pdf
+    assert b"Monthly report: Acme" in pdf and b"/Subtype /Image" in pdf
+
+
+async def test_pdf_routes_and_plans(app_client: ClientFactory, db: Database) -> None:
+    client = app_client()
+    csrf = await sign_up(client, "ama@example.com")
+    r = await client.get("/reports/monthly.pdf")
+    assert r.status_code == 303  # Free plan: no PDFs
+    async with db.session() as s:
+        await s.execute(update(Organization).values(plan="pro"))
+        await s.commit()
+    r = await client.get("/reports/monthly.pdf")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    assert "attachment" in r.headers["content-disposition"]
+    assert "Download this month" in (await client.get("/account")).text
+
+    # Branding is for Agency owners.
+    files = {"logo": ("logo.png", png(), "image/png")}
+    r = await client.post("/account/branding", data={"brand_name": "Kofi", "csrf_token": csrf},
+                          files=files)
+    assert "Only the owner of an Agency" in (await client.get(r.headers["location"])).text
+    async with db.session() as s:
+        await s.execute(update(Organization).values(plan="agency"))
+        await s.commit()
+    r = await client.post("/account/branding", data={
+        "brand_name": "Kofi Web Studio", "brand_color": "#AA3300", "csrf_token": csrf},
+        files=files)
+    assert r.status_code == 303
+    bad = {"logo": ("x.png", b"not a picture", "image/png")}
+    r = await client.post("/account/branding", data={"csrf_token": csrf}, files=bad)
+    assert "a picture we can read" in (await client.get(r.headers["location"])).text
+    async with db.session() as s:
+        org = (await s.execute(select(Organization))).scalar_one()
+    assert (org.brand_name, org.brand_color) == ("Kofi Web Studio", "#aa3300")
+    assert org.brand_logo is not None
+
+    # Another account's site report is "not found".
+    other = app_client()
+    await sign_up(other, "kofi@example.com", "Other")
+    _, site_id = await make_site(db, email="x@example.com", url="https://x.example.com/")
+    assert (await other.get(f"/sites/{site_id}/report.pdf")).status_code == 404
+
+
+def test_logo_checks() -> None:
+    assert reports.check_logo(png()) is None
+    assert "PNG or JPEG" in reports.check_logo(_gif())
+    assert "300 KB" in reports.check_logo(b"x" * 400_000)
+
+
+def _gif() -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(out, "GIF")
+    return out.getvalue()

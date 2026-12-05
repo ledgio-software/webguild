@@ -15,12 +15,13 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from webguild.cloud.models import Heartbeat, HeartbeatPing, ServiceStatus
+from webguild.cloud.models import Delivery, Heartbeat, HeartbeatPing, ServiceStatus
 
 WEB = "web"
+WORKER = "worker"
 ALIVE_EVERY = timedelta(seconds=30)
 STALE_AFTER = timedelta(minutes=2)   # web not seen for this long: assume it is down
 KEEP_PINGS = 50
@@ -108,3 +109,35 @@ def target_state(hb: Heartbeat, now: datetime, web: ServiceStatus | None) -> str
     if web.up_since > expected and now < web.up_since + timedelta(seconds=hb.grace_seconds):
         return None  # we were down when it should have arrived: give it a grace period
     return "late"
+
+
+# ------------------------------------------------------------------------------ status page
+
+ALERTS_LATE = timedelta(minutes=10)  # a message still waiting this long means alerts are slow
+
+
+async def our_status(db: AsyncSession, now: datetime, poll_seconds: float) -> list[dict[str, str]]:
+    """WebGuild's own health for the public status page: three parts, each "up", "slow" or
+    "down". Counts only: nothing about any customer."""
+
+    worker = await db.get(ServiceStatus, WORKER)
+    worker_stale = max(STALE_AFTER, timedelta(seconds=poll_seconds * 4))
+    stopped = worker is None or now - worker.last_seen > worker_stale
+    engine = "down" if stopped else "up"
+    waiting = await db.scalar(
+        select(func.count()).select_from(Delivery).where(
+            Delivery.status == "pending", Delivery.created_at < now - ALERTS_LATE))
+    if engine == "down":
+        alerts = "down"
+    elif waiting:
+        alerts = "slow"
+    else:
+        alerts = "up"
+    return [
+        {"name": "Dashboard and API", "state": "up",  # this page answered, so it is up
+         "detail": "Sign in, reports and agent check-ins."},
+        {"name": "Monitoring", "state": engine,
+         "detail": "Uptime checks, security scans and system checks."},
+        {"name": "Alerts", "state": alerts,
+         "detail": "Email, WhatsApp, Slack and webhook messages."},
+    ]

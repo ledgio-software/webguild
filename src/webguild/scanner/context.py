@@ -11,6 +11,7 @@ from webguild.core.catalog import issue
 from webguild.core.config import ScannerConfig, SiteConfig
 from webguild.core.models import Finding, Severity
 from webguild.scanner.network import Fetch, Network, TlsInfo
+from webguild.scanner.pqtls import PqAnswer
 
 # Each check runs in its own asyncio task with its own findings list.
 _findings: ContextVar[list[Finding]] = ContextVar("webguild_findings")
@@ -29,6 +30,7 @@ class ScanContext:
         self.origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
         self._cache: dict[tuple[Any, ...], asyncio.Task[Any]] = {}
         self._limiter = asyncio.Semaphore(settings.per_site_requests)
+        self.facts: dict[str, Any] = {}  # observations returned with the report
 
     # ------------------------------------------------------------------ findings
 
@@ -92,11 +94,23 @@ class ScanContext:
 
         return await self._cached(("tls", self.host, self.port), run)
 
+    async def pq(self) -> PqAnswer:
+        async def run() -> PqAnswer:
+            return await self.net.pq_probe(self.host, self.port)
+
+        return await self._cached(("pq", self.host, self.port), run)
+
     async def txt(self, name: str) -> list[str] | None:
         async def run() -> list[str] | None:
             return await self.net.txt(name)
 
         return await self._cached(("txt", name), run)
+
+    async def records(self, name: str, rtype: str) -> list[str] | None:
+        async def run() -> list[str] | None:
+            return await self.net.records(name, rtype)
+
+        return await self._cached(("dns", name, rtype), run)
 
     async def close(self) -> None:
         for task in self._cache.values():

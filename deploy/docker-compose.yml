@@ -1,0 +1,103 @@
+# WebGuild in production on one server: see doc/Deploy.md.
+#   cp deploy/.env.example deploy/.env      # then fill it in
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#
+# Only Caddy is reachable from the internet (ports 80 and 443). It gets the HTTPS
+# certificate by itself and offers post-quantum key exchange (X25519MLKEM768) by default.
+
+name: webguild
+
+x-app: &app
+  build: ..
+  image: webguild:latest
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    WEBGUILD_DATABASE_URL: postgresql+asyncpg://webguild:${POSTGRES_PASSWORD}@db:5432/webguild
+    WEBGUILD_AUTO_MIGRATE: "false"       # the migrate service does it, once per deploy
+    WEBGUILD_AGENT_DOWNLOADS: /downloads
+  volumes:
+    - ./downloads:/downloads:ro          # agent installers from the "Build agent" workflow
+  depends_on:
+    db:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: webguild
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: webguild
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U webguild"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["webguild-cloud", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    command: ["webguild-cloud", "web", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      WEBGUILD_DATABASE_URL: postgresql+asyncpg://webguild:${POSTGRES_PASSWORD}@db:5432/webguild
+      WEBGUILD_AUTO_MIGRATE: "false"
+      WEBGUILD_AGENT_DOWNLOADS: /downloads
+      FORWARDED_ALLOW_IPS: "*"           # only Caddy can reach this port (not published)
+
+  worker:
+    <<: *app
+    command: ["webguild-cloud", "worker"]
+    healthcheck:
+      disable: true                      # no web port; Docker restarts it if it exits
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"                    # HTTP/3
+    environment:
+      WEBGUILD_DOMAIN: ${WEBGUILD_DOMAIN:?set WEBGUILD_DOMAIN in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+  backup:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: webguild
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: webguild
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+      - ./backup.sh:/backup.sh:ro
+    entrypoint: ["sh", "/backup.sh", "loop"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

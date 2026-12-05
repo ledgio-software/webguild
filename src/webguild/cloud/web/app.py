@@ -150,8 +150,11 @@ def create_app(
         routes_admin,
         routes_api,
         routes_auth,
+        routes_billing,
+        routes_channels,
         routes_heartbeats,
         routes_public,
+        routes_reports,
         routes_sites,
         routes_systems,
         routes_team,
@@ -164,6 +167,9 @@ def create_app(
     app.include_router(routes_heartbeats.router)
     app.include_router(routes_systems.router)
     app.include_router(routes_systems.downloads)
+    app.include_router(routes_channels.router)
+    app.include_router(routes_billing.router)
+    app.include_router(routes_reports.router)
     app.include_router(routes_api.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)

@@ -11,7 +11,9 @@ import aiosmtplib
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from webguild.cloud.models import Agent, Alert, Heartbeat, Site, User
+from webguild.cloud import channels
+from webguild.cloud.models import Agent, Alert, Heartbeat, Organization, Site, User
+from webguild.cloud.plans import get_plan
 from webguild.cloud.settings import CloudSettings
 from webguild.core.models import utcnow
 
@@ -120,5 +122,9 @@ async def raise_alert(
                 log.exception("sending alert email to %s failed", to)
         alert.sent_at = utcnow()
         alert.error = "; ".join(errors) or None
+        # WhatsApp and webhooks: queued here, sent by the worker with retries.
+        org = await db.get(Organization, org_id)
+        if org is not None:
+            await channels.queue_alert(db, settings, get_plan(org.plan), alert, now)
     await db.commit()
     return alert

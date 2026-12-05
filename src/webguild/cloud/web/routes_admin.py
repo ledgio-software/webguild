@@ -12,7 +12,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request, Response
 from sqlalchemy import func, or_, select
 
-from webguild.cloud import audit, twofactor
+from webguild.cloud import audit, billing, twofactor
 from webguild.cloud.models import (
     Alert,
     AuditLog,
@@ -116,9 +116,9 @@ async def change_plan(
     if plan not in PLANS:
         return redirect(request, f"/admin/orgs/{org.id}", flash="Unknown plan.", kind="error")
     if plan != org.plan:
-        audit.record(db, current.user.email, "change_plan", org_id=org.id,
-                     old=org.plan, new=plan)
-        org.plan = plan
+        await billing.set_plan(db, org, plan, actor=current.user.email, reason="staff")
+        org.billing_status = "manual" if plan != "free" else "none"
+        org.renews = False
         await db.commit()
     return redirect(request, f"/admin/orgs/{org.id}",
                     flash=f"{org.name} is on the {PLANS[plan].label} plan.", kind="success")

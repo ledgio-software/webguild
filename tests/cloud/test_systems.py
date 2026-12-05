@@ -221,7 +221,8 @@ async def test_enrol_report_and_settings(app_client: ClientFactory, db: Database
     r = await agent_api.post("/v1/agent/report", content=body, headers=auth)
     assert r.status_code == 200, r.text
     assert r.json()["config"] == {"interval_seconds": 60, "services": ["nginx", "mysql"],
-                                  "local_url": None, "disk_percent": 85}
+                                  "local_url": None, "disk_percent": 85,
+                                  "watch_folder": None, "files_baseline": 0}
     assert (await agent_api.post("/v1/agent/report", content=body,
                                  headers={"Authorization": "Bearer wrong"})).status_code == 401
     assert (await agent_api.post("/v1/agent/report", content=b"{}", headers=auth)) \

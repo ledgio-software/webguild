@@ -15,7 +15,7 @@
   <tbody>
   {% for a in systems %}
     <tr>
-      <td><a href="/systems/{{ a.id }}"><strong>{{ a.name }}</strong></a></td>
+      <td><a href="/systems/{{ a.id }}"><strong>{{ a.name }}</strong></a> {% if a.over_plan %}<span class="badge sev-medium">Paused: over your plan</span>{% endif %}</td>
       <td>{{ m.system_state(a) }}{% if a.issues %} <small>{{ a.issues|length }} problem{{ 's' if a.issues|length != 1 }}</small>{% endif %}</td>
       <td><small>{{ a.hostname or '' }}{% if a.os %} · {{ a.os|capitalize }}{% endif %}</small></td>
       <td><small>{{ a.last_seen_at|ago if a.last_seen_at else 'Never' }}</small></td>

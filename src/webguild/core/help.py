@@ -28,7 +28,7 @@ class Guide:
 
 
 GROUPS = ["Availability", "HTTPS and certificates", "Security headers", "Cookies",
-          "Exposed files", "Email protection", "Supabase"]
+          "Exposed files", "Email protection", "Supabase", "Domain"]
 
 
 def header_steps(*headers: tuple[str, str]) -> list[Step]:
@@ -267,6 +267,36 @@ GUIDES: dict[str, Guide] = {
              "start with NEXT_PUBLIC_ or VITE_. Use it only in server code."),
         Step("Check", "Look at the database logs for activity you don't recognise."),
     ]),
+    # ---------------------------------------------------------------------- domain
+    "INT-1": Guide("Domain", steps=[
+        Step("At your registrar", "Log in where you bought the domain (Namecheap, GoDaddy, "
+             "Cloudflare, your local registrar...) and renew it for at least a year."),
+        Step("Auto-renew", "Turn on automatic renewal and check the payment card's expiry "
+             "date. Make sure the registrar's emails reach someone who reads them."),
+    ]),
+    "INT-2": Guide("Domain", steps=[
+        Step("At your registrar", "Domain settings → turn on 'Transfer lock' or "
+             "'Registrar lock'. It is free."),
+        Step("Also", "Turn on two-factor login for the registrar account."),
+    ]),
+    "INT-3": Guide("Domain", more="Google only lists sites it has seen serving harmful "
+                   "content, so assume the site was hacked.", steps=[
+        Step("Find out what", "Google Search Console → Security & manual actions → Security "
+             "issues shows example pages."),
+        Step("Clean up", "Restore clean files from a backup or remove the injected code, update "
+             "the CMS and plugins, change every password (hosting, CMS, database, FTP)."),
+        Step("Ask for review", "In Search Console press 'Request review'. It usually takes "
+             "1 to 3 days."),
+    ]),
+    "INT-4": Guide("Domain", more="We compare the nameservers (NS) and mail servers (MX) "
+                   "with the ones we saw before.", check_after="If you made the change, press "
+                   "“These changes are mine” on the site's page.", steps=[
+        Step("If it was you", "Moved DNS to Cloudflare or changed email provider? Mark the "
+             "change as expected on the site's page."),
+        Step("If it wasn't", "Log in to your registrar and DNS provider, change the passwords, "
+             "turn on two-factor login, put the old records back and contact their support."),
+    ]),
+
 }
 
 

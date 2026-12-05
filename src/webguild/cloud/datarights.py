@@ -18,6 +18,7 @@ from webguild.cloud.models import (
     Agent,
     Alert,
     AuditLog,
+    Channel,
     FindingRow,
     Heartbeat,
     HeartbeatPing,
@@ -44,6 +45,7 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
     findings = (await db.execute(owned(FindingRow, org.id))).scalars().all()
     alerts = (await db.execute(owned(Alert, org.id).order_by(Alert.created_at))).scalars().all()
     invites = (await db.execute(owned(Invite, org.id))).scalars().all()
+    chans = (await db.execute(owned(Channel, org.id))).scalars().all()
     systems = (await db.execute(owned(Agent, org.id).order_by(Agent.name))).scalars().all()
     beats = (await db.execute(owned(Heartbeat, org.id).order_by(Heartbeat.name))).scalars().all()
     pings = (await db.execute(
@@ -90,6 +92,11 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
             "worst": sc.worst, "counts": sc.counts, "error": sc.error,
             "checks": sc.checks, "findings": by_scan.get(sc.id, []),
         } for sc in scans],
+        "alert_channels": [{  # no full addresses or secrets
+            "kind": c.kind, "name": c.name, "address": c.target_hint,
+            "min_severity": c.min_severity, "enabled": c.enabled,
+            "confirmed_at": _when(c.verified_at), "created_at": _when(c.created_at),
+        } for c in chans],
         "systems": [{  # no tokens or enrolment codes
             "id": a.id, "name": a.name, "created_at": _when(a.created_at),
             "enrolled_at": _when(a.enrolled_at), "hostname": a.hostname, "os": a.os,
@@ -97,6 +104,8 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
             "last_report_at": _when(a.last_seen_at), "state": a.state,
             "watch_services": a.watch_services, "local_url": a.local_url,
             "disk_percent": a.disk_percent, "problems": a.issues, "latest_report": a.report,
+            "known_ports": a.known_ports, "installed_packages": a.inventory,
+            "security_updates": a.vulns,
         } for a in systems],
         "heartbeats": [{  # no check-in URL: it is a credential
             "id": h.id, "name": h.name, "created_at": _when(h.created_at),

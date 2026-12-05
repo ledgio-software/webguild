@@ -36,6 +36,10 @@ class SiteConfig(BaseModel):
         ),
     )
 
+    # The site's nameservers and mail servers when we last accepted them ({"ns": [...],
+    # "mx": [...]}); the dns-changes check reports differences. None: nothing to compare yet.
+    expected_dns: dict[str, list[str]] | None = None
+
     @field_validator("url")
     @classmethod
     def _valid_url(cls, value: str) -> str:
@@ -59,6 +63,8 @@ class ScannerConfig(BaseModel):
     concurrency: int = Field(default=10, ge=1, le=100, description="Sites scanned at once")
     per_site_requests: int = Field(default=4, ge=1, le=20, description="Parallel requests per site")
     user_agent: str = USER_AGENT
+    # Google Web Risk API key: checks sites against Google's malware and phishing lists.
+    web_risk_key: str | None = Field(default=None, repr=False)
     max_body_bytes: int = 2_000_000
     dns_over_https: str | None = Field(
         default="https://cloudflare-dns.com/dns-query",

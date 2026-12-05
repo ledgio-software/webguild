@@ -60,7 +60,11 @@ Exit codes: `0` OK, `1` findings at or above `--fail-on`, `2` usage or config er
 | UP-1, UP-2 | Site responds, no errors, not slow | |
 | TLS-1, TLS-2 | HTTPS used; HTTP redirects to HTTPS; no downgrade to HTTP | |
 | TLS-3, TLS-4, TLS-5 | Certificate valid, not expiring, TLS 1.3 | |
-| PQ-1 | Post-quantum key exchange (needs Python 3.15+ / OpenSSL 3.5+ to fully check) | |
+| PQ-1 | Post-quantum key exchange: we send our own TLS 1.3 hello offering X25519MLKEM768 and read only the server's answer (`scanner/pqtls.py`), so it works on any Python | |
+| INT-1 | Domain expires within 30 days (RDAP via rdap.org; skipped where the registry has no RDAP, e.g. .gh) | |
+| INT-2 | Domain has no transfer lock (RDAP status) | |
+| INT-3 | Site is on Google's malware or phishing lists (needs `WEBGUILD_WEB_RISK_KEY`) | |
+| INT-4 | Nameservers (NS) or mail servers (MX) changed since the first scan or the last accepted change: a possible domain hijack | |
 | HDR-1..6, CSP-1, CSP-2 | HSTS, CSP strictness and nonce reuse, nosniff, clickjacking, privacy headers, version leaks | |
 | CK-1 | Cookie Secure / HttpOnly / SameSite | |
 | SEC-1 | security.txt (RFC 9116) | |
@@ -116,7 +120,16 @@ Settings come from `WEBGUILD_*` environment variables or a `.env` file:
 | `WEBGUILD_AUTO_MIGRATE` | `true` | Migrate on start. **Set `false` in production** and run `migrate` per deploy |
 | `WEBGUILD_PUBLIC_SCANS_PER_HOUR` | `10` | Public scans per visitor IP |
 | `WEBGUILD_ALLOW_PRIVATE_ADDRESSES` | `false` | Development only: let the cloud check `localhost` and private networks |
+| `WEBGUILD_PAYSTACK_SECRET_KEY` | — | Paystack secret key; set the webhook URL in Paystack to `<base_url>/billing/paystack` |
+| `WEBGUILD_PAYSTACK_PLAN_PRO`, `..._AGENCY` | — | Paystack plan codes for monthly card payments |
+| `WEBGUILD_PRICE_PRO_GHS`, `..._AGENCY_GHS` | `150`, `750` | Monthly prices in cedis (prepaid uses them too) |
+| `WEBGUILD_BILLING_GRACE_DAYS` | `7` | Days after a failed renewal or expired time before moving to Free |
+| `WEBGUILD_WHATSAPP_TOKEN`, `..._PHONE_NUMBER_ID` | — | Meta WhatsApp Cloud API; without them messages go to the log |
+| `WEBGUILD_WHATSAPP_ALERT_TEMPLATE`, `..._CODE_TEMPLATE` | `webguild_alert`, `webguild_code` | Approved message templates |
+| `WEBGUILD_WHATSAPP_DAILY_LIMIT` | `50` | WhatsApp messages per account per day |
 | `WEBGUILD_AGENT_DOWNLOADS` | — | Folder with the built agent installers (see `packaging/`); enables the download links and `/install-agent.sh` |
+| `WEBGUILD_OSV_API` | `https://api.osv.dev` | Where systems' installed packages are checked for known security holes; empty turns the check off |
+| `WEBGUILD_WEB_RISK_KEY` | — | Google Web Risk API key: checks each site against Google's malware and phishing lists (check INT-3); skipped without it |
 
 How it works:
 
@@ -154,7 +167,8 @@ How it works:
 
 - **Two-factor login** with any authenticator app (`cloud/twofactor.py`). Required for staff
   before `/admin` opens; optional for customers on the Account page. Secrets are encrypted
-  with `WEBGUILD_SECRET_KEY`, codes can't be reused, ten single-use recovery codes are shown
+  with AES-256-GCM (key derived from `WEBGUILD_SECRET_KEY`; older Fernet values are still
+  read and re-encrypted by `webguild-cloud migrate`), codes can't be reused, ten single-use recovery codes are shown
   once, and a password reset still asks for the code. Staff can reset it for a customer who
   lost their phone (audited).
 
@@ -192,10 +206,38 @@ How it works:
   hashed); the agent swaps it for its own token (stored hashed; removing the system revokes
   it). Every 60 seconds it sends CPU, memory, disks, the boot time, the services the
   customer chose to watch, one local address (checked from the machine itself) and, on
-  Windows, Microsoft Defender and pending updates. The worker alerts when a system stops
+  Windows, Microsoft Defender and pending updates. Every 6 hours it also reads the local SSH
+  server's greeting and algorithm list (never logs in) to see whether SSH offers
+  post-quantum key exchange. **Network guard** (`agent/netguard.py`) looks for the traces
+  attack tools leave: TCP ports open to the network with the program that owns them (the
+  cloud learns the usual ones from the first report; a new one is a medium problem until
+  the customer clicks "It's expected", and backdoor ports such as 4444 or 31337 are
+  critical and never learnt), the router's hardware address changing or being claimed by
+  other machines (ARP spoofing, as done by ArpSpoof and Ettercap), and Linux network cards in
+  promiscuous mode (packet sniffing). It sends ports, program names, yes/no and counts, never
+  traffic, addresses or hardware addresses. **Software updates** (`agent/inventory.py`,
+  `cloud/vulns.py`): on Linux the agent sends the installed source packages and versions
+  (dpkg, rpm or apk) at most once a day and only when they change; the worker matches them
+  against [OSV.dev](https://osv.dev) (the distributions' own advisories; free, no key, only
+  package names and versions leave our server) daily and on each new list. Only holes an
+  update already fixes count: high and critical ones one package at a time, the rest as one
+  line; the page lists each package, the version to update to and the advisories. Debian
+  advisories without a rating use the upstream CVE's CVSS 3 score; records are cached for
+  everyone for 7 days. **Security events** (`agent/events.py`), worked out on the machine:
+  failed logins over the last 15 minutes (new lines of /var/log/auth.log or /var/log/secure;
+  Windows event 4625), 30 or more is a high problem; administrator accounts (sudo/wheel/admin
+  groups and uid 0; the local Administrators group by SID on Windows), learnt from the first
+  report like ports, a new one is high until "It's expected"; and, when the customer names a
+  website folder, files added, changed or removed since a snapshot kept in the agent's folder
+  (size and modified time; .git and caches skipped), a new server-side script (.php, .jsp,
+  .aspx, ...) being critical as that is how webshells arrive. "Accept the changes" raises
+  `files_baseline` in the settings and the agent takes a new snapshot. Only counts, account
+  names and paths inside the chosen folder are sent, never log lines, IP addresses or file
+  contents. `install-service` gives the agent read access to the logs (the adm group on
+  Debian/Ubuntu, Event Log Readers on Windows). The worker alerts when a system stops
   reporting (with the same our-outage rule as Pulse), a disk passes the chosen level, a
-  watched service stops, the local address fails, Defender is off, updates are waiting, or
-  the machine restarted; problems that clear are reported as fixed, in the same email.
+  watched service stops, the local address fails, Defender is off, updates are waiting, SSH
+  isn't quantum-ready (low), or the machine restarted; problems that clear are reported as fixed, in the same email.
   1 / 5 / 25 systems per plan.
   **Fixed safety rules:** outbound HTTPS only (no open ports); the cloud sends settings as
   data and can never make the agent run a command; reports hold numbers, names and yes/no
@@ -218,7 +260,46 @@ How it works:
   testing the Windows service and Linux packages on real machines. Later: macOS, automatic
   signed updates.
 
-Not yet: billing (Paystack), WhatsApp and webhook alerts, PDF reports.
+- **Alert channels** (`cloud/channels.py`, `/channels`): WhatsApp (Pro and Agency), and
+  Slack, Discord, Teams and signed JSON webhooks (Agency), each with its own minimum
+  severity. `raise_alert` queues a message per channel; the worker sends it with retries
+  (1, 5, 15, 60 minutes) and shows the result under Recent messages. Webhook addresses are
+  stored encrypted, must belong to the service named (Slack URLs on hooks.slack.com, ...),
+  and are called through the public-addresses-only network. JSON webhooks are signed
+  (`X-WebGuild-Signature: sha256=HMAC(secret, timestamp + "." + body)`). A WhatsApp number
+  gets alerts only after the owner types the 6-digit code we send it; messages use Meta's
+  WhatsApp Cloud API with approved templates, capped per account per day. Without a Meta
+  token they are printed to the log.
+- **Billing** (`cloud/billing.py`, `/billing`), with Paystack in cedis. Monthly card
+  subscriptions renew automatically; Mobile Money (or card) pays 1, 3 or 12 months ahead
+  (12 for the price of 10), with reminders 7 days and 1 day before the end. Paystack's
+  webhook (`/billing/paystack`, signed with our secret key) is the authority, and each
+  payment counts once. Failed renewals and expired time get a grace period, then the account
+  moves to Free. **Nothing is ever deleted on a downgrade:** what is over the new limits
+  (newest first) is paused and shown as such, and comes back after upgrading. Plans set by
+  staff (`set-plan`, admin pages) are "manual" and never change automatically.
+- **PDF reports** (`cloud/reports.py`, Pro and Agency): each site's report (grade, 30-day
+  uptime, problems with how to fix them, accepted risks, alerts) and a monthly report of the
+  whole account. On the Agency plan they carry the agency's own name, colour and logo.
+- **Costs:** see `doc/Costs.md` before setting prices.
+
+Not yet: grouping repeated alerts, invoices with tax details, refunds (done by hand in the
+Paystack dashboard for now).
+
+## Running in production
+
+One server with Docker: PostgreSQL, the dashboard, the worker, Caddy for HTTPS (with
+post-quantum key exchange) and daily backups.
+
+```sh
+cp deploy/.env.example deploy/.env      # fill it in
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+The full runbook covers the server, the first deploy, updates, backups and restores, and
+what to do when something is wrong: [doc/Deploy.md](doc/Deploy.md). `/status` is the public
+status page for WebGuild itself. Point an outside monitor at `/status.json`, which returns
+`"ok": true` when the dashboard, the monitoring engine and alert sending all work.
 
 ## Layout
 

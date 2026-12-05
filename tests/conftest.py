@@ -12,6 +12,7 @@ import pytest
 
 from webguild.core.config import ScannerConfig
 from webguild.scanner.network import CertInfo, Network, TlsInfo
+from webguild.scanner.pqtls import PqAnswer
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -37,15 +38,27 @@ class FakeNetwork(Network):
         *,
         tls: TlsInfo | None = None,
         txt: dict[str, list[str]] | None = None,
+        pq: PqAnswer | None = None,
+        dns: dict[tuple[str, str], list[str]] | None = None,
     ):
         settings = ScannerConfig(timeout_seconds=5)
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         super().__init__(settings, client)
         self._tls = tls or TlsInfo(verified=True, version="TLSv1.3", cert=make_cert())
         self._txt = txt or {}
+        self._pq = pq or PqAnswer("pq", group="X25519MLKEM768")
+        self._dns = dns
 
     async def tls_probe(self, host: str, port: int = 443) -> TlsInfo:
         return self._tls
+
+    async def pq_probe(self, host: str, port: int = 443) -> PqAnswer:
+        return self._pq
+
+    async def records(self, name: str, rtype: str) -> list[str] | None:
+        if self._dns is None:
+            return None  # "DNS could not be queried": the check skips
+        return sorted(self._dns.get((name, rtype), []))
 
     async def txt(self, name: str) -> list[str] | None:
         return self._txt.get(name, [])

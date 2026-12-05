@@ -157,6 +157,37 @@ CATALOG: dict[str, Issue] = {
         "Rotate the key in the Supabase dashboard immediately, remove it from all front-end code, "
         "and use it only on a server.",
     ),
+    # --- Domain and threat intelligence ---------------------------------------------
+    "INT-1": Issue(
+        "Domain name about to expire",
+        "When a domain expires the site and email stop working, and anyone can register it, "
+        "including attackers who then receive your customers' email and logins.",
+        "Renew the domain at your registrar now and turn on automatic renewal with a card that "
+        "won't expire.",
+    ),
+    "INT-2": Issue(
+        "Domain transfer lock is off",
+        "Without the lock, someone who gets into your registrar account or tricks its support "
+        "can move the domain to another registrar and take over the site and email.",
+        "Turn on 'transfer lock' (also called 'registrar lock') in your registrar's dashboard, "
+        "and protect the registrar account with two-factor login.",
+    ),
+    "INT-3": Issue(
+        "Site is on Google's malware or phishing list",
+        "Chrome, Firefox and Safari block the site with a red warning page, and search results "
+        "flag it. It usually means the site was hacked and is serving harmful content.",
+        "Treat it as a hack: find and remove the malicious files or pages, change all passwords, "
+        "update the software, then ask for a review in Google Search Console (Security issues).",
+    ),
+    "INT-4": Issue(
+        "Nameservers or mail servers changed",
+        "Changing a domain's nameservers or mail servers redirects all its traffic or email. "
+        "Attackers do this after taking over a registrar or DNS account (domain hijacking).",
+        "If your team made the change, mark it as expected. If not, log in to your registrar "
+        "and DNS provider now, change their passwords, turn on two-factor login and put the "
+        "records back.",
+    ),
+
 }
 
 

@@ -37,6 +37,7 @@ cloud = [
     "pydantic-settings>=2.6",
     "aiosmtplib>=3.0",
     "email-validator>=2.2",
+    "fpdf2>=2.8",             # PDF reports (brings Pillow, for logos)
 ]
 agent = ["psutil>=6"]   # the WebGuild Agent for servers and computers
 tray = ["psutil>=6", "pystray>=0.19", "pillow>=11"]  # the agent's status icon

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import text
 
 from tests.conftest import FakeNetwork, Handler
 from webguild.cloud.alerts import Email, MemoryMailer
@@ -58,9 +60,20 @@ def settings() -> CloudSettings:
     )
 
 
+# Set to a PostgreSQL URL (postgresql+asyncpg://...) to run the cloud tests against it, as CI
+# does. Every test starts from empty tables. Never point it at a database you need.
+TEST_POSTGRES = os.environ.get("WEBGUILD_TEST_POSTGRES")
+
+
 @pytest.fixture
 async def db(tmp_path: Path) -> AsyncIterator[Database]:
-    database = Database(f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}")
+    if TEST_POSTGRES:
+        database = Database(TEST_POSTGRES)
+        async with database.engine.begin() as conn:
+            await conn.execute(text("DROP SCHEMA public CASCADE"))
+            await conn.execute(text("CREATE SCHEMA public"))
+    else:
+        database = Database(f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}")
     await database.create_all()
     yield database
     await database.dispose()

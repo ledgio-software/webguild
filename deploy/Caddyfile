@@ -1,0 +1,15 @@
+# HTTPS for WebGuild. Caddy gets and renews the certificate itself (Let's Encrypt).
+# Caddy 2.10+ offers post-quantum key exchange (X25519MLKEM768) to browsers by default;
+# WebGuild's own PQ-1 check confirms it after deploying.
+{
+	email {$ACME_EMAIL}
+}
+
+{$WEBGUILD_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:8000
+	log {
+		output stdout
+		format console
+	}
+}

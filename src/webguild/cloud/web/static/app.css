@@ -81,3 +81,9 @@ button.danger { background: #c62828; border-color: #c62828; }
 
 /* Systems */
 .enroll-code { font-size: 1.4rem; letter-spacing: .1em; user-select: all; }
+
+/* Billing */
+.plans .price { font-size: 1.6rem; font-weight: 700; margin-bottom: .5rem; }
+.plans .price small { font-size: .9rem; font-weight: 400; }
+.plans ul { padding-left: 1.1rem; font-size: .92rem; }
+.current-plan { outline: 2px solid var(--pico-primary, #1095c1); }

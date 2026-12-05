@@ -16,7 +16,13 @@ from webguild.cloud import agents, audit, pulse
 from webguild.cloud.models import Agent, Heartbeat
 from webguild.cloud.security import LoginLimiter, new_token, token_hash
 from webguild.cloud.web.deps import DB, client_ip
-from webguild.core.agent_report import EnrollRequest, EnrollResponse, Report, ReportAnswer
+from webguild.core.agent_report import (
+    EnrollRequest,
+    EnrollResponse,
+    Inventory,
+    Report,
+    ReportAnswer,
+)
 from webguild.core.models import utcnow
 
 router = APIRouter(prefix="/v1")
@@ -27,6 +33,7 @@ LIMITS = {
     "ping": (60, 60),             # check-ins per heartbeat: more is a broken job
     "enroll": (10, 60 * 60),      # wrong enrolment codes per IP
     "report": (30, 60),           # reports per agent
+    "inventory": (10, 60 * 60),   # package lists per agent
 }
 
 
@@ -91,17 +98,18 @@ async def ping_kind(request: Request, db: DB, token: str, kind: str) -> Response
 # as data: the cloud never tells an agent to run anything.
 
 AGENT_BODY_LIMIT = 64_000
+INVENTORY_BODY_LIMIT = 3_000_000  # 20,000 packages
 
 
 def _json(data: dict[str, object], status: int = 200) -> Response:
     return JSONResponse(data, status_code=status)
 
 
-async def _body(request: Request) -> bytes | None:
+async def _body(request: Request, limit: int = AGENT_BODY_LIMIT) -> bytes | None:
     body = b""
     async for chunk in request.stream():
         body += chunk
-        if len(body) > AGENT_BODY_LIMIT:
+        if len(body) > limit:
             return None
     return body
 
@@ -139,12 +147,43 @@ async def agent_enroll(request: Request, db: DB) -> Response:
                                 config=agents.config_for(agent)).model_dump(mode="json"))
 
 
-@router.post("/agent/report", include_in_schema=False)
-async def agent_report(request: Request, db: DB) -> Response:
+async def _agent(request: Request, db: DB) -> Agent | None:
+    """The agent a Bearer token belongs to."""
     auth = request.headers.get("authorization", "")
     token = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
-    agent = (await db.execute(select(Agent).where(Agent.token_hash == token_hash(token)))) \
-        .scalar_one_or_none() if token else None
+    if not token:
+        return None
+    return (await db.execute(select(Agent).where(Agent.token_hash == token_hash(token)))) \
+        .scalar_one_or_none()
+
+
+@router.post("/agent/inventory", include_in_schema=False)
+async def agent_inventory(request: Request, db: DB) -> Response:
+    """The installed-package list (a few times a day at most): checked by the worker."""
+    agent = await _agent(request, db)
+    if agent is None:
+        return _json({"error": "This agent is not registered. Enrol it again."}, 401)
+    limiter = _limiter(request, "inventory")
+    if limiter.blocked(agent.id):
+        return _json({"error": "Too many package lists."}, 429)
+    limiter.failed(agent.id)
+    body = await _body(request, INVENTORY_BODY_LIMIT)
+    if body is None:
+        return _json({"error": "Package list too large."}, 413)
+    try:
+        inv = Inventory.model_validate_json(body)
+    except ValidationError:
+        return _json({"error": "Bad package list."}, 400)
+    agent.inventory = inv.model_dump(mode="json")
+    agent.inventory_at = utcnow()
+    agent.vulns_checked_at = None  # check the new list soon
+    await db.commit()
+    return _json({"ok": True, "packages": len(inv.packages)})
+
+
+@router.post("/agent/report", include_in_schema=False)
+async def agent_report(request: Request, db: DB) -> Response:
+    agent = await _agent(request, db)
     if agent is None:  # unknown, or removed from the dashboard: the agent should stop
         return _json({"error": "This agent is not registered. Enrol it again."}, 401)
     limiter = _limiter(request, "report")

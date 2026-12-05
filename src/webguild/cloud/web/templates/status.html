@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}WebGuild status{% endblock %}
+{% block content %}
+<article>
+<h1>WebGuild status</h1>
+{% if worst == "up" %}
+<p><span class="badge sev-ok">All systems working</span></p>
+{% elif worst == "slow" %}
+<p><span class="badge sev-medium">Alerts are delayed</span> Messages are queued and will
+  be sent; nothing is lost.</p>
+{% else %}
+<p><span class="badge sev-critical">Part of WebGuild is down</span> We are working on it.
+  Your sites are not affected; checks will catch up when it is back.</p>
+{% endif %}
+<table>
+  <tbody>
+  {% for p in parts %}
+  <tr>
+    <td><strong>{{ p.name }}</strong><br><small>{{ p.detail }}</small></td>
+    <td>
+      {% if p.state == "up" %}<span class="badge sev-ok">Working</span>
+      {% elif p.state == "slow" %}<span class="badge sev-medium">Delayed</span>
+      {% else %}<span class="badge sev-critical">Down</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p><small>Checked {{ checked.strftime("%d %b %Y, %H:%M") }} UTC. Machine-readable:
+  <a href="/status.json">/status.json</a>.</small></p>
+</article>
+{% endblock %}

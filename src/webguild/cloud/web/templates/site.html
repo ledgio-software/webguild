@@ -4,8 +4,10 @@
 {% block content %}
 <hgroup>
   <h1>{{ site.name }} {{ m.uptime(site) }}</h1>
-  <p><a href="{{ site.url }}" rel="noopener noreferrer" target="_blank">{{ site.url }}</a></p>
+  <p><a href="{{ site.url }}" rel="noopener noreferrer" target="_blank">{{ site.url }}</a>
+    {% if plan.pdf_reports %} · <a href="/sites/{{ site.id }}/report.pdf">Download PDF report</a>{% endif %}</p>
 </hgroup>
+{% if site.over_plan %}<article class="flash flash-info">This site is paused because your account has more than its plan allows. Nothing was deleted: <a href="/billing">upgrade</a> to start it again, or remove another one.</article>{% endif %}
 
 <div class="grid">
   <article>
@@ -23,6 +25,11 @@
   <article>
     <header><strong>Security scan</strong></header>
     {% include "partials/scan_status.html" %}
+    {% if quantum == "ready" %}
+      <p><span class="badge sev-ok">Quantum-ready</span> <small>Connections use post-quantum key exchange (X25519MLKEM768).</small></p>
+    {% elif quantum == "not-ready" %}
+      <p><span class="badge sev-low">Not quantum-ready</span> <small><a href="/help/PQ-1">How to turn it on</a></small></p>
+    {% endif %}
   </article>
 </div>
 
@@ -40,6 +47,12 @@
       {% if f.why %}<p><strong>Why it matters:</strong> {{ f.why }}</p>{% endif %}
       {% if f.fix %}<p><strong>How to fix:</strong> {{ f.fix }} <a href="/help/{{ f.check_id }}">Step-by-step guide</a></p>{% endif %}
       <div class="decide">
+        {% if f.check_id == "INT-4" %}
+        <form method="post" action="/sites/{{ site.id }}/dns/accept" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary">These changes are mine</button>
+        </form>
+        {% endif %}
         <form method="post" action="/sites/{{ site.id }}/findings/{{ f.id }}/decide" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf }}">
           <input type="hidden" name="status" value="fixed">

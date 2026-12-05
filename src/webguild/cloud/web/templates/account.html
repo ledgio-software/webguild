@@ -64,6 +64,31 @@
   </form>
 </article>
 
+<section>
+  <h2>Reports</h2>
+  {% if plan.pdf_reports %}
+  <p>A PDF of the last 30 days: every website's grade, uptime and problems, your systems and your heartbeats. Each website's page also has a detailed report.</p>
+  <p><a href="/reports/monthly.pdf" role="button" class="secondary">Download this month's report</a></p>
+  {% if plan.white_label and current.user.role == "owner" %}
+  <form method="post" action="/account/branding" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <p><small>Your brand on reports, so you can give them to your clients:</small></p>
+    <div class="grid">
+      <label>Name on reports <input name="brand_name" maxlength="200" placeholder="{{ current.org.name }}" value="{{ current.org.brand_name or '' }}"></label>
+      <label>Colour <input type="color" name="brand_color" value="{{ current.org.brand_color or '#1a5fb4' }}"></label>
+    </div>
+    <label>Logo (PNG or JPEG, under 300 KB) <input type="file" name="logo" accept="image/png,image/jpeg"></label>
+    {% if current.org.brand_logo %}<label><input type="checkbox" name="remove_logo"> Remove the current logo</label>{% endif %}
+    <button type="submit" class="secondary">Save branding</button>
+  </form>
+  {% elif not plan.white_label %}
+  <p><small>On the Agency plan, reports carry your own name, colour and logo.</small></p>
+  {% endif %}
+  {% else %}
+  <p>PDF reports for your clients or your boss come with the Pro and Agency plans. <a href="/billing">See plans</a>.</p>
+  {% endif %}
+</section>
+
 <article>
   <h2>Your data</h2>
   <p>Download everything WebGuild holds about {{ current.org.name }}: team, sites, scan

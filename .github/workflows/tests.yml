@@ -1,0 +1,62 @@
+# Lint and tests on every push and pull request: once on SQLite (like development), once on
+# PostgreSQL (like production), and a build of the Docker image.
+name: Tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[cloud,agent,dev]"
+      - run: ruff check src tests
+      - run: pytest -q
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: webguild
+          POSTGRES_PASSWORD: webguild
+          POSTGRES_DB: webguild_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U webguild" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      WEBGUILD_TEST_POSTGRES: postgresql+asyncpg://webguild:webguild@localhost:5432/webguild_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[cloud,agent,dev]"
+      - run: pytest -q tests/cloud
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t webguild:test .
+      - name: The image starts and answers /healthz
+        run: |
+          docker run -d --name wg -p 8000:8000 \
+            -e WEBGUILD_SECRET_KEY=ci-only-not-secret-0123456789 \
+            -e WEBGUILD_SECURE_COOKIES=false \
+            -e WEBGUILD_DATABASE_URL=sqlite+aiosqlite:////data/ci.db \
+            -e WEBGUILD_AUTO_MIGRATE=true \
+            webguild:test
+          for i in $(seq 1 30); do curl -fs localhost:8000/healthz && exit 0; sleep 2; done
+          docker logs wg; exit 1

@@ -11,7 +11,7 @@ import typer
 from rich.console import Console
 from sqlalchemy import select
 
-from webguild.cloud import audit
+from webguild.cloud import audit, billing, twofactor
 from webguild.cloud import migrate as migrations
 from webguild.cloud.alerts import Email, make_mailer
 from webguild.cloud.db import Database
@@ -30,12 +30,16 @@ def web(
     host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port.")] = 8000,
     reload: Annotated[bool, typer.Option(help="Reload on code changes (development).")] = False,
+    forwarded_allow_ips: Annotated[str, typer.Option(
+        envvar="FORWARDED_ALLOW_IPS",
+        help="Proxies whose X-Forwarded-For is trusted (comma-separated, or * when only the "
+             "proxy can reach this port, as in the Docker setup).")] = "127.0.0.1",
 ) -> None:
     """Run the web dashboard."""
     import uvicorn
 
     uvicorn.run("webguild.cloud.web.app:create_app", factory=True, host=host, port=port,
-                reload=reload, proxy_headers=True)
+                reload=reload, proxy_headers=True, forwarded_allow_ips=forwarded_allow_ips)
 
 
 @app.command()
@@ -64,21 +68,27 @@ def worker() -> None:
 @app.command()
 def migrate() -> None:
     """Bring the database up to date. Run once per deploy, before starting the new version."""
-    async def main() -> tuple[str | None, str | None]:
-        db = Database(get_settings().database_url)
+    async def main() -> tuple[str | None, str | None, int]:
+        settings = get_settings()
+        db = Database(settings.database_url)
         try:
             before, _ = await migrations.status(db)
             await db.migrate()
             after, _ = await migrations.status(db)
-            return before, after
+            async with db.session() as s:
+                upgraded = await twofactor.upgrade_stored(s, settings)
+                await s.commit()
+            return before, after, upgraded
         finally:
             await db.dispose()
 
-    before, after = asyncio.run(main())
+    before, after, upgraded = asyncio.run(main())
     if before == after:
         console.print(f"Database already up to date ({after}).")
     else:
         console.print(f"Database migrated from {before or 'empty'} to {after}.")
+    if upgraded:
+        console.print(f"Re-encrypted {upgraded} stored secret(s) with AES-256-GCM.")
 
 
 @app.command("make-migration")
@@ -104,7 +114,8 @@ def set_plan(
     email: Annotated[str, typer.Argument(help="Email of any user in the organisation.")],
     plan: Annotated[str, typer.Argument(help=f"One of: {', '.join(PLANS)}")],
 ) -> None:
-    """Change an organisation's plan (until billing exists)."""
+    """Set an organisation's plan by hand (e.g. our own accounts). It is never changed
+    automatically by billing; pausing what is over the plan's limits still applies."""
     if plan not in PLANS:
         console.print(f"[red]Unknown plan {plan!r}.[/] Choose from {', '.join(PLANS)}.")
         raise typer.Exit(2)
@@ -119,8 +130,9 @@ def set_plan(
                 )).scalar_one_or_none()
                 if row is None:
                     return None
-                audit.record(s, "cli", "change_plan", org_id=row.id, old=row.plan, new=plan)
-                row.plan = plan
+                await billing.set_plan(s, row, plan, actor="cli", reason="staff")
+                row.billing_status = "manual" if plan != "free" else "none"
+                row.renews = False
                 await s.commit()
                 return row.name
         finally:

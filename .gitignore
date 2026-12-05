@@ -12,3 +12,6 @@ webguild.yaml
 *.db-shm
 *.db-wal
 *.report.json
+deploy/.env
+deploy/backups/
+deploy/downloads/

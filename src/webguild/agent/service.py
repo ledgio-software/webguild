@@ -24,6 +24,7 @@ UNIT_PATH = Path("/etc/systemd/system/webguild-agent.service")
 USER = "webguild-agent"
 TASK = "WebGuild Agent"
 LOCAL_SERVICE_SID = "S-1-5-19"
+EVENT_LOG_READERS_SID = "S-1-5-32-573"
 REVOKED_EXIT = 3
 
 
@@ -133,6 +134,11 @@ def install(home: Path) -> str:
         status.mkdir(parents=True, exist_ok=True)
         for cmd in windows_acl_commands(home, status):
             _sh(cmd)
+        # Read-only access to the Security log, to count failed logons (event 4625).
+        # Already a member: the command fails harmlessly.
+        _sh(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             f"Add-LocalGroupMember -SID {EVENT_LOG_READERS_SID} -Member {LOCAL_SERVICE_SID}"],
+            check=False)
         with tempfile.TemporaryDirectory() as tmp:
             xml = Path(tmp) / "task.xml"
             xml.write_text(windows_task_xml(command, home), encoding="utf-16")
@@ -145,6 +151,9 @@ def install(home: Path) -> str:
                            "with your system's service manager.")
     if _sh(["id", "-u", USER], check=False) != 0:
         _sh(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", USER])
+    if _sh(["getent", "group", "adm"], check=False) == 0:
+        # Debian/Ubuntu: read-only access to /var/log/auth.log, to count failed logins.
+        _sh(["usermod", "--append", "--groups", "adm", USER], check=False)
     _sh(["chown", "-R", f"{USER}:{USER}", str(home)])
     UNIT_PATH.write_text(systemd_unit(command, home), encoding="utf-8")
     _sh(["systemctl", "daemon-reload"])

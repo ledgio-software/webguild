@@ -18,11 +18,13 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
-from webguild.cloud import agents, decisions, pulse, summary
+from webguild.cloud import agents, billing, channels, decisions, pulse, summary, vulns
 from webguild.cloud.alerts import Mailer, raise_alert
 from webguild.cloud.db import Database
 from webguild.cloud.models import (
     Agent,
+    Channel,
+    Delivery,
     FindingRow,
     Heartbeat,
     HeartbeatPing,
@@ -35,6 +37,7 @@ from webguild.cloud.models import (
 from webguild.cloud.plans import get_plan
 from webguild.cloud.settings import CloudSettings
 from webguild.cloud.timefmt import format_duration
+from webguild.core.agent_report import Inventory
 from webguild.core.config import ScannerConfig, SiteConfig
 from webguild.core.grade import grade
 from webguild.core.models import Severity, utcnow
@@ -45,10 +48,13 @@ log = logging.getLogger("webguild.worker")
 
 SCAN_LEASE = timedelta(minutes=30)
 UPTIME_LEASE = timedelta(minutes=5)
+VULN_EVERY = timedelta(hours=24)   # installed packages vs OSV.dev
+VULN_RETRY = timedelta(hours=1)    # after OSV.dev failed
 RETRY_FAILED_SCAN = timedelta(hours=1)
 OUR_NETWORK_RECHECK = timedelta(minutes=1)
 SERIOUS = Severity.HIGH.rank
 PUBLIC_SCAN_TIMEOUT = timedelta(minutes=10)
+DELIVERY_KEEP = timedelta(days=30)
 PUBLIC_SCAN_KEEP = timedelta(days=30)
 # What a public report shows. No evidence: only what any visitor could see for themselves.
 PUBLIC_FINDING_FIELDS = {"check_id", "severity", "title", "detail", "why", "fix"}
@@ -90,6 +96,8 @@ class Worker:
         while not stop.is_set():
             try:
                 done = await self.tick()
+                async with self.db.session() as s:
+                    await pulse.mark_alive(s, pulse.WORKER, utcnow())
                 if any(done.values()):
                     log.info("worker tick: %s", done)
             except Exception:
@@ -126,17 +134,21 @@ class Worker:
             *(public(self.run_public_scan(i)) for i in public_ids),
         )
         heartbeats = await self.run_heartbeats(utcnow())  # scans may have taken a while
+        checked = await self.run_vulns(utcnow())
         systems = await self.run_agents(utcnow())
+        delivered = await self.run_deliveries(utcnow())  # includes alerts raised just now
         await self._housekeeping(now)
         return {"uptime": len(uptime_ids), "scans": len(scan_ids), "public": len(public_ids),
-                "heartbeat_alerts": heartbeats, "system_alerts": systems}
+                "heartbeat_alerts": heartbeats, "system_alerts": systems, "vuln_checks": checked,
+                "messages": delivered}
 
     async def _claim_due(
         self, column: InstrumentedAttribute[datetime], now: datetime, lease: timedelta, limit: int
     ) -> list[str]:
         async with self.db.session() as s:
             due = (await s.execute(
-                select(Site.id).where(column <= now).order_by(column).limit(limit)
+                select(Site.id).where(column <= now, Site.over_plan.is_(False))
+                .order_by(column).limit(limit)
             )).scalars().all()
             claimed = []
             for site_id in due:
@@ -184,11 +196,105 @@ class Worker:
             )
             await s.execute(delete(PublicScan).where(
                 PublicScan.requested_at < now - PUBLIC_SCAN_KEEP))
+            await s.execute(delete(Delivery).where(Delivery.created_at < now - DELIVERY_KEEP))
             await s.commit()
         async with self.db.session() as s:
             await summary.send_due(s, self.mailer, self.settings, now)
+        async with self.db.session() as s:
+            await billing.check_expiry(s, self.mailer, self.settings, now)
+
+    # ------------------------------------------------------------------ alert channels
+
+    async def run_deliveries(self, now: datetime) -> int:
+        """Send queued WhatsApp and webhook messages; retry failures with growing waits."""
+        lease = now + timedelta(minutes=2)  # if this worker dies, another retries later
+        async with self.db.session() as s:
+            due = (await s.execute(
+                select(Delivery.id).where(Delivery.status == "pending",
+                                          Delivery.next_try_at <= now)
+                .order_by(Delivery.next_try_at).limit(100))).scalars().all()
+            claimed = []
+            for delivery_id in due:
+                res = await s.execute(
+                    update(Delivery)
+                    .where(Delivery.id == delivery_id, Delivery.status == "pending",
+                           Delivery.next_try_at <= now)
+                    .values(next_try_at=lease)
+                    .execution_options(synchronize_session=False))
+                if res.rowcount == 1:  # type: ignore[attr-defined]
+                    claimed.append(delivery_id)
+            await s.commit()
+        sent = 0
+        for delivery_id in claimed:
+            if await self._deliver(delivery_id, now):
+                sent += 1
+        return sent
+
+    async def _deliver(self, delivery_id: str, now: datetime) -> bool:
+        async with self.db.session() as s:
+            d = await s.get(Delivery, delivery_id)
+            channel = await s.get(Channel, d.channel_id) if d else None
+            if d is None or channel is None:
+                return False
+            d.attempts += 1
+            try:
+                await channels.send(self.net.client, self.settings, channel, d, now)
+            except channels.DeliveryError as exc:
+                d.error = channel.last_error = str(exc)[:500]
+                if d.attempts > len(channels.RETRY_AFTER) or d.purpose == "code":
+                    d.status = "failed"
+                else:
+                    d.next_try_at = now + channels.RETRY_AFTER[d.attempts - 1]
+                await s.commit()
+                log.warning("delivery %s to %s failed: %s", d.id, channel.kind, exc)
+                return False
+            d.status, d.sent_at, d.error = "sent", now, None
+            channel.last_sent_at, channel.last_error = now, None
+            await s.commit()
+            return True
 
     # ------------------------------------------------------------------ systems (agents)
+
+    async def run_vulns(self, now: datetime, limit: int = 2) -> int:
+        """Match systems' installed packages against OSV.dev: daily, and soon after a new
+        package list. Problems follow from agent.vulns in run_agents."""
+        if not self.settings.osv_api:
+            return 0
+        osv = vulns.Osv(self.net.client, self.settings.osv_api.rstrip("/"))
+        done = 0
+        async with self.db.session() as s:
+            due = (await s.execute(
+                select(Agent.id, Agent.vulns_checked_at)
+                .where(Agent.inventory.is_not(None), Agent.over_plan.is_(False),
+                       Agent.vulns_checked_at.is_(None)
+                       | (Agent.vulns_checked_at <= now - VULN_EVERY))
+                .order_by(Agent.vulns_checked_at.is_not(None), Agent.vulns_checked_at)
+                .limit(limit))).all()
+        for agent_id, checked_at in due:
+            async with self.db.session() as s:
+                claim = update(Agent).where(Agent.id == agent_id).values(vulns_checked_at=now)
+                claim = claim.where(Agent.vulns_checked_at.is_(None) if checked_at is None
+                                    else Agent.vulns_checked_at == checked_at)
+                res = await s.execute(claim.execution_options(synchronize_session=False))
+                await s.commit()
+                if res.rowcount != 1:  # type: ignore[attr-defined]
+                    continue  # another worker took it
+                agent = await s.get(Agent, agent_id)
+                if agent is None or agent.inventory is None:
+                    continue
+                try:
+                    found = await vulns.check(
+                        s, osv, Inventory.model_validate(agent.inventory), now)
+                except vulns.OsvError as exc:
+                    log.warning("vulnerability check for %s failed: %s", agent_id, exc)
+                    agent.vulns_checked_at = now - VULN_EVERY + VULN_RETRY
+                    await s.commit()
+                    continue
+                agent.vulns = found
+                agent.dirty = True  # run_agents turns them into problems and alerts
+                await s.commit()
+                done += 1
+        return done
 
     async def run_agents(self, now: datetime) -> int:
         """New reports and silent systems: work out state and problems; alert on changes."""
@@ -196,7 +302,7 @@ class Worker:
         async with self.db.session() as s:
             web = await s.get(ServiceStatus, pulse.WEB)
             rows = (await s.execute(
-                select(Agent).where(
+                select(Agent).where(Agent.over_plan.is_(False)).where(
                     Agent.dirty.is_(True)
                     | ((Agent.state == "online")
                        & (Agent.last_seen_at <= now - agents.OFFLINE_AFTER)))
@@ -275,7 +381,8 @@ class Worker:
         async with self.db.session() as s:
             web = await s.get(ServiceStatus, pulse.WEB)
             rows = (await s.execute(
-                select(Heartbeat).where(Heartbeat.paused.is_(False)).where(
+                select(Heartbeat).where(Heartbeat.paused.is_(False),
+                                        Heartbeat.over_plan.is_(False)).where(
                     (Heartbeat.dirty.is_(True))
                     | ((Heartbeat.state == "up") & (Heartbeat.next_due_at <= now)))
                 .limit(500))).scalars().all()
@@ -417,7 +524,8 @@ class Worker:
             await s.commit()
 
             try:
-                report = await scan([SiteConfig(name=site.name, url=site.url, deep=deep)],
+                report = await scan([SiteConfig(name=site.name, url=site.url, deep=deep,
+                                                expected_dns=site.dns_baseline)],
                                     self.scanner_config, network=self.net)
             except Exception as exc:
                 log.exception("scan of %s failed", site.url)
@@ -429,6 +537,10 @@ class Worker:
                 return
 
             result = report.sites[0]
+            if (dns := result.facts.get("dns")) is not None:
+                site.dns_current = dns
+                if site.dns_baseline is None:
+                    site.dns_baseline = dns  # the first records seen are the reference
             decided = await decisions.for_site(s, site)
             # "Fixed" decisions are settled by this scan: drop them. If the problem is still
             # there it simply shows again.

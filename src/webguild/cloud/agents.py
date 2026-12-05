@@ -17,7 +17,13 @@ from typing import Any
 from webguild.cloud import pulse
 from webguild.cloud.models import Agent, ServiceStatus
 from webguild.cloud.security import token_hash
-from webguild.core.agent_report import INTERVAL_SECONDS, AgentConfig, Report
+from webguild.core.agent_report import (
+    INTERVAL_SECONDS,
+    AgentConfig,
+    NetworkInfo,
+    Report,
+    Security,
+)
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I
 CODE_VALID = timedelta(hours=1)
@@ -50,7 +56,8 @@ def set_code(agent: Agent, now: datetime) -> str:
 
 def config_for(agent: Agent) -> AgentConfig:
     return AgentConfig(services=list(agent.watch_services or []), local_url=agent.local_url,
-                       disk_percent=agent.disk_percent)
+                       disk_percent=agent.disk_percent, watch_folder=agent.watch_folder,
+                       files_baseline=agent.files_baseline or 0)
 
 
 # ------------------------------------------------------------------------------ reports
@@ -66,6 +73,37 @@ def record_report(agent: Agent, report: Report, now: datetime) -> None:
     agent.last_seen_at = now
     agent.reports += 1
     agent.dirty = True
+    if agent.known_ports is None and report.network is not None:
+        agent.known_ports = baseline_ports(report)
+    if (agent.known_admins is None and report.security is not None
+            and report.security.admins is not None):
+        agent.known_admins = sorted(report.security.admins)
+
+
+# Ports that backdoors and remote-control tools use by default (Metasploit, NetBus, IRC
+# bots, ...). Never learnt as normal: they must be allowed by hand.
+SUSPICIOUS_PORTS = {1337, 4444, 5555, 6666, 6667, 12345, 31337, 54321}
+
+
+def baseline_ports(report: Report) -> list[str]:
+    """The machine's usual ports: what is open the first time we hear from it."""
+    if report.network is None:
+        return []
+    return sorted({lst.key for lst in report.network.listeners
+                   if lst.public and lst.port not in SUSPICIOUS_PORTS})
+
+
+def allow_port(agent: Agent, key: str) -> bool:
+    """Mark a listening port as normal ("*": all open now). Caller commits."""
+    report = Report.model_validate(agent.report) if agent.report else None
+    current = ({lst.key for lst in report.network.listeners if lst.public}
+               if report and report.network else set())
+    wanted = current if key == "*" else {key} & current
+    if not wanted:
+        return False
+    agent.known_ports = sorted(set(agent.known_ports or []) | wanted)
+    agent.dirty = True
+    return True
 
 
 @dataclass(frozen=True)
@@ -114,8 +152,132 @@ def problems(agent: Agent) -> dict[str, Problem]:
                 "medium", f"{w.updates_pending} Windows update"
                           f"{'s are' if w.updates_pending != 1 else ' is'} waiting to be "
                           "installed.")
+    if (n := report.network) is not None:
+        found.update(network_problems(agent, n))
+    found.update(vuln_problems(agent))
+    if (sec := report.security) is not None:
+        found.update(security_problems(agent, sec))
+    if (h := report.ssh) is not None and not h.pq_kex:
+        found["ssh_pq"] = Problem(
+            "low", f"SSH ({h.software or 'the SSH server'}) doesn't offer post-quantum key "
+                   "exchange, so recorded logins could be decrypted later. Upgrade to "
+                   "OpenSSH 9.0 or newer.")
     return found
 
+
+
+BRUTE_FORCE = 30  # failed logins in 15 minutes: more than people mistyping
+
+
+def security_problems(agent: Agent, sec: Security) -> dict[str, Problem]:
+    found: dict[str, Problem] = {}
+    if sec.failed_logins is not None and sec.failed_logins >= BRUTE_FORCE:
+        found["brute_force"] = Problem(
+            "high", f"Someone may be guessing passwords: {sec.failed_logins} failed logins "
+                    "in the last 15 minutes.")
+    if sec.admins is not None and agent.known_admins is not None:
+        for name in sorted(set(sec.admins) - set(agent.known_admins)):
+            found[f"admin:{name}"] = Problem(
+                "high", f"New administrator account: {name}. If nobody on your team added "
+                        "it, an attacker may have.")
+    f = sec.files
+    if f is not None and agent.watch_folder and f.folder == agent.watch_folder \
+            and f.baseline == (agent.files_baseline or 0):
+        if f.error:
+            found["files_error"] = Problem("medium", f"Website folder {f.folder}: {f.error}")
+        if f.scripts_added:
+            more = len(f.scripts_added) - 3
+            names = ", ".join(f.scripts_added[:3]) + (f" and {more} more" if more > 0 else "")
+            found["files_scripts"] = Problem(
+                "critical", f"New script files in the website folder: {names}. Attackers "
+                            "upload files like these (webshells) to take control.")
+        others = f.added_count - len(f.scripts_added) + f.changed_count + f.removed_count
+        if others > 0:
+            found["files_changed"] = Problem(
+                "medium", f"{others} file{'s' if others != 1 else ''} in the website folder "
+                          f"changed ({f.added_count} added, {f.changed_count} changed, "
+                          f"{f.removed_count} removed). If you didn't update the site, check "
+                          "them.")
+    return found
+
+
+def absolute_path(path: str) -> bool:
+    """A full Linux or Windows path (we can't check it exists: it is on the customer's
+    machine)."""
+    windows = len(path) > 2 and path[0].isalpha() and path[1:3] in (":\\", ":/")
+    return path.startswith("/") or windows
+
+
+def allow_admin(agent: Agent, name: str) -> bool:
+    """Mark an administrator account as expected. Caller commits."""
+    report = Report.model_validate(agent.report) if agent.report else None
+    current = set(report.security.admins or []) \
+        if report and report.security and report.security.admins else set()
+    if name not in current:
+        return False
+    agent.known_admins = sorted(set(agent.known_admins or []) | {name})
+    agent.dirty = True
+    return True
+
+
+def accept_files(agent: Agent) -> None:
+    """The current website files are fine: the agent takes a new snapshot. Caller commits."""
+    agent.files_baseline = (agent.files_baseline or 0) + 1
+    agent.dirty = True
+
+
+def vuln_problems(agent: Agent) -> dict[str, Problem]:
+    """High and critical holes one package at a time; the rest as one line."""
+    found: dict[str, Problem] = {}
+    rest = []
+    for v in agent.vulns or []:
+        if v["severity"] in ("critical", "high"):
+            holes = f"{v['count']} known security hole{'s' if v['count'] != 1 else ''}"
+            found[f"vuln:{v['package']}"] = Problem(
+                v["severity"], f"{v['package']} {v['version']} has {holes} "
+                               f"({', '.join(v['ids'][:2])}). Update it to {v['fixed']}.")
+        else:
+            rest.append(v)
+    if rest:
+        worst = "medium" if any(v["severity"] == "medium" for v in rest) else "low"
+        names = ", ".join(v["package"] for v in rest[:5]) + (", ..." if len(rest) > 5 else "")
+        found["vulns"] = Problem(
+            worst, f"{len(rest)} more package{'s have' if len(rest) != 1 else ' has'} "
+                   f"security updates waiting ({names}).")
+    return found
+
+
+def network_problems(agent: Agent, n: NetworkInfo) -> dict[str, Problem]:
+    found: dict[str, Problem] = {}
+    known = set(agent.known_ports) if agent.known_ports is not None else None
+    for lst in n.listeners:
+        if not lst.public or known is None or lst.key in known:
+            continue
+        who = lst.program or "an unknown program"
+        if lst.port in SUSPICIOUS_PORTS:
+            found[f"port:{lst.key}"] = Problem(
+                "critical", f"Port {lst.port} is open to the network ({who}). Backdoors and "
+                            "remote-control tools use this port by default.")
+        else:
+            found[f"port:{lst.key}"] = Problem(
+                "medium", f"New port {lst.port} is open to the network ({who}). If you "
+                          "didn't install this, it may be a backdoor.")
+    if n.gateway_changed:
+        found["gateway_changed"] = Problem(
+            "high", "The router's hardware address changed in the last 24 hours. If the "
+                    "router wasn't replaced, someone on the network may be redirecting "
+                    "traffic (ARP spoofing).")
+    if n.gateway_shared:
+        found["gateway_shared"] = Problem(
+            "high", f"{n.gateway_shared} other device{'s' if n.gateway_shared != 1 else ''} "
+                    "on the network claim the router's hardware address: a sign of ARP "
+                    "spoofing (traffic being redirected through another machine).")
+    for name in n.sniffing:
+        found[f"sniffing:{name}"] = Problem(
+            "medium", f"Network card {name} is capturing all traffic on the network "
+                      "(promiscuous mode). Expected only while someone runs a packet sniffer "
+                      "on purpose.")
+    return found
 
 def boot_time(agent: Agent) -> datetime | None:
     raw = agent.report.get("boot_time") if agent.report else None

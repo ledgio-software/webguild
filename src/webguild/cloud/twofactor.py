@@ -1,6 +1,6 @@
 """Two-factor login with an authenticator app (TOTP, RFC 6238), plus recovery codes.
 
-- Secrets are stored encrypted (Fernet, key from WEBGUILD_SECRET_KEY), so a copy of the
+- Secrets are stored encrypted (AES-256-GCM, key from WEBGUILD_SECRET_KEY), so a copy of the
   database alone cannot produce codes.
 - A code is accepted only once: we remember the last time-step used, so a code seen over
   someone's shoulder cannot be replayed.
@@ -19,9 +19,15 @@ import time
 
 import pyotp
 import segno
+from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from webguild.cloud.models import User
+from webguild.cloud.models import Channel, Organization, User
 from webguild.cloud.settings import CloudSettings
 
 log = logging.getLogger("webguild.twofactor")
@@ -30,6 +36,7 @@ ISSUER = "WebGuild"
 STEP_SECONDS = 30
 RECOVERY_CODES = 10
 _DEV_KEY = "webguild-development-only-key"
+V2 = "wg2."  # AES-256-GCM; older values are Fernet tokens (they start with "gAAAA")
 
 
 class SecretKeyMissing(RuntimeError):
@@ -44,21 +51,63 @@ def check_key(settings: CloudSettings) -> None:
         )
 
 
-def _fernet(settings: CloudSettings) -> Fernet:
+def _raw_key(settings: CloudSettings) -> bytes:
     raw = settings.secret_key.get_secret_value() if settings.secret_key else _DEV_KEY
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(raw.encode()).digest()))
+    return raw.encode()
+
+
+def _fernet(settings: CloudSettings) -> Fernet:
+    """The old format (AES-128): still read, never written."""
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(_raw_key(settings)).digest()))
+
+
+def _aes(settings: CloudSettings) -> AESGCM:
+    key = HKDF(algorithm=SHA256(), length=32, salt=None,
+               info=b"webguild stored secrets v2").derive(_raw_key(settings))
+    return AESGCM(key)
 
 
 def encrypt(settings: CloudSettings, value: str) -> str:
-    return _fernet(settings).encrypt(value.encode()).decode()
+    """AES-256-GCM. A 256-bit key stays out of reach of quantum computers too (Grover's
+    algorithm at most halves the strength of a symmetric key)."""
+    nonce = secrets.token_bytes(12)
+    sealed = _aes(settings).encrypt(nonce, value.encode(), None)
+    return V2 + base64.urlsafe_b64encode(nonce + sealed).decode().rstrip("=")
 
 
 def decrypt(settings: CloudSettings, value: str) -> str | None:
     try:
+        if value.startswith(V2):
+            data = base64.urlsafe_b64decode(value[len(V2):] + "=" * (-len(value) % 4))
+            return _aes(settings).decrypt(data[:12], data[12:], None).decode()
         return _fernet(settings).decrypt(value.encode()).decode()
-    except InvalidToken:
-        log.error("cannot decrypt a two-factor secret: was WEBGUILD_SECRET_KEY changed?")
+    except (InvalidToken, InvalidTag, ValueError):
+        log.error("cannot decrypt a stored secret: was WEBGUILD_SECRET_KEY changed?")
         return None
+
+
+def is_current(value: str) -> bool:
+    """True if a stored secret already uses the newest format."""
+    return value.startswith(V2)
+
+
+async def upgrade_stored(session: AsyncSession, settings: CloudSettings) -> int:
+    """Re-encrypt secrets still in the old format with AES-256-GCM. Caller commits.
+
+    Values that can't be read (a changed key) are left untouched."""
+    columns = [(User, "totp_secret"), (Organization, "paystack_email_token"),
+               (Channel, "target_encrypted"), (Channel, "signing_secret")]
+    upgraded = 0
+    for model, name in columns:
+        column = getattr(model, name)
+        rows = (await session.execute(select(model).where(
+            column.is_not(None), ~column.startswith(V2)))).scalars().all()
+        for row in rows:
+            plain = decrypt(settings, getattr(row, name))
+            if plain is not None:
+                setattr(row, name, encrypt(settings, plain))
+                upgraded += 1
+    return upgraded
 
 
 def new_secret() -> str:

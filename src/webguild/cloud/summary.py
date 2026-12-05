@@ -24,7 +24,7 @@ WEEK = timedelta(days=7)
 SEVERITY_ORDER = ["critical", "high", "medium", "low"]
 
 
-async def _downtime(
+async def downtime(
     db: AsyncSession, site: Site, start: datetime, now: datetime
 ) -> tuple[int, timedelta]:
     """(number of outages, total time down) between start and now."""
@@ -78,7 +78,7 @@ async def build(
         lines.append(f"{site.name} ({site.url})")
         if site.is_up is False:
             lines.append(f"  Uptime: DOWN since {site.down_since:%d %b %H:%M} UTC")
-        outages, down_for = await _downtime(db, site, start, now)
+        outages, down_for = await downtime(db, site, start, now)
         if site.is_up is None:
             lines.append("  Uptime: not checked yet")
         elif outages == 0:

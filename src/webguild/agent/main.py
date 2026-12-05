@@ -15,6 +15,8 @@ from webguild.agent import service
 from webguild.agent import state as agent_state
 from webguild.agent.client import AgentError, enroll
 from webguild.agent.collect import collect, hostname, os_name, os_version
+from webguild.agent.events import EventWatch
+from webguild.agent.netguard import NetGuard
 from webguild.agent.runner import run
 from webguild.core.agent_report import EnrollRequest
 
@@ -73,7 +75,8 @@ def run_cmd(verbose: Annotated[bool, typer.Option("-v", help="More logging.")] =
 def once_cmd() -> None:
     """Collect one report and print it (nothing is sent). Shows exactly what we send."""
     st = agent_state.load()
-    report = collect(st.config if st else agent_state.AgentConfig())
+    report = collect(st.config if st else agent_state.AgentConfig(), net=NetGuard(),
+                     events=EventWatch())
     console.print_json(report.model_dump_json())
 
 

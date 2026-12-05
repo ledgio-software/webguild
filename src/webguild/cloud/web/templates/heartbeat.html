@@ -6,6 +6,7 @@
   <h1>{{ hb.name }} {{ m.pulse_state(hb) }}</h1>
   <p>Runs every {{ period }}. We alert you if it is more than {{ grace }} late, or if it reports a failure.</p>
 </hgroup>
+{% if hb.over_plan %}<article class="flash flash-info">This heartbeat is paused because your account has more than its plan allows. Nothing was deleted: <a href="/billing">upgrade</a> to start it again, or remove another one.</article>{% endif %}
 
 <div class="grid">
   <article>

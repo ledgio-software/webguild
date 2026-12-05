@@ -12,8 +12,11 @@ from pathlib import Path
 import httpx
 
 from webguild.agent import state as agent_state
-from webguild.agent.client import Revoked, send_report
-from webguild.agent.collect import UpdateChecker, collect
+from webguild.agent.client import Revoked, send_inventory, send_report
+from webguild.agent.collect import SshChecker, UpdateChecker, collect
+from webguild.agent.events import EventWatch
+from webguild.agent.inventory import InventorySender
+from webguild.agent.netguard import NetGuard
 from webguild.core.agent_report import AgentConfig, Report
 
 log = logging.getLogger("webguild.agent")
@@ -34,6 +37,7 @@ def run(
     collector: Callable[[AgentConfig], Report] | None = None,
     transport: httpx.BaseTransport | None = None,
     max_rounds: int | None = None,
+    inventory: InventorySender | None = None,
 ) -> int:
     """Report until stopped. Returns an exit code: 0 stopped, 3 removed from the dashboard.
 
@@ -41,8 +45,12 @@ def run(
     the next one that gets through tells the whole story (the boot time shows restarts).
     """
     stop = stop or threading.Event()
-    updates = UpdateChecker()
-    collector = collector or (lambda cfg: collect(cfg, updates))
+    updates, ssh, net = UpdateChecker(), SshChecker(), NetGuard()
+    if collector is None:
+        inventory = inventory or InventorySender()
+        events = EventWatch(directory or agent_state.home())
+        collector = lambda cfg: collect(  # noqa: E731
+            cfg, updates, ssh=ssh, net=net, events=events)
     status = agent_state.read_status(directory) or agent_state.Status()
     status.name, status.server, status.agent_id = st.name, st.server, st.agent_id
     status.revoked = False
@@ -60,6 +68,14 @@ def run(
                 st.config = answer.config
                 agent_state.save(st, directory)
                 log.info("new settings from the dashboard")
+            if inventory is not None and (inv := inventory.due()) is not None:
+                try:
+                    send_inventory(st.server, st.token, inv, transport)
+                    inventory.sent(inv)
+                    log.info("sent the list of %d installed packages", len(inv.packages))
+                except httpx.HTTPError as exc:
+                    inventory.failed()
+                    log.warning("could not send the package list (%s)", exc)
         except Revoked as exc:
             log.error("WebGuild no longer accepts this agent (%s). It was probably removed "
                       "from the dashboard. Enrol it again to continue.", exc)

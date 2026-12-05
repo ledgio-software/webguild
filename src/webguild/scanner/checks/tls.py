@@ -5,7 +5,6 @@ from urllib.parse import urlsplit, urlunsplit
 
 from webguild.core.models import Severity
 from webguild.scanner.context import ScanContext
-from webguild.scanner.network import client_supports_pq
 from webguild.scanner.registry import CheckSkipped, check
 
 
@@ -75,28 +74,21 @@ async def certificate(ctx: ScanContext) -> None:
                 version=info.version)
 
 
-PQ_MARKERS = ("MLKEM", "KYBER")
-
-
 @check("post-quantum", ids=("PQ-1",), description="Connections use post-quantum key exchange")
 async def post_quantum(ctx: ScanContext) -> None:
+    """Offer X25519MLKEM768 the way current browsers do, and see whether the server takes it."""
     if ctx.scheme != "https":
         raise CheckSkipped("site is not on HTTPS")
-    info = await ctx.tls()
-    if info.version is None:
-        raise CheckSkipped("no TLS connection")
-
-    if info.version != "TLSv1.3":
+    answer = await ctx.pq()
+    if answer.outcome == "error":
+        raise CheckSkipped(f"could not ask the server: {answer.detail}")
+    if answer.outcome == "no-tls13":
         ctx.add("PQ-1", Severity.LOW,
-                f"The server uses {info.version}, which cannot carry post-quantum key exchange.",
-                version=info.version)
+                "The server doesn't offer TLS 1.3, which post-quantum key exchange needs.",
+                answer=answer.detail)
         return
-    if not client_supports_pq() or info.group is None:
-        raise CheckSkipped(
-            "needs Python 3.15+ with OpenSSL 3.5+ on the scanner to see the key exchange"
-        )
-    if not any(m in info.group.upper() for m in PQ_MARKERS):
+    if not answer.ready:
         ctx.add("PQ-1", Severity.LOW,
-                f"The server chose classical key exchange ({info.group}) even though we offered "
-                "X25519MLKEM768.",
-                group=info.group)
+                f"We offered post-quantum key exchange (X25519MLKEM768); the server chose "
+                f"classical {answer.group or 'key exchange'} instead.",
+                group=answer.group)

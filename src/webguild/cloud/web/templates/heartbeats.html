@@ -15,7 +15,7 @@
   <tbody>
   {% for hb in beats %}
     <tr>
-      <td><a href="/heartbeats/{{ hb.id }}"><strong>{{ hb.name }}</strong></a></td>
+      <td><a href="/heartbeats/{{ hb.id }}"><strong>{{ hb.name }}</strong></a> {% if hb.over_plan %}<span class="badge sev-medium">Paused: over your plan</span>{% endif %}</td>
       <td>{{ m.pulse_state(hb) }}</td>
       <td><small>{{ hb.period_seconds|pulse_label }}</small></td>
       <td><small>{{ hb.last_ping_at|ago if hb.last_ping_at else 'Never' }}</small></td>

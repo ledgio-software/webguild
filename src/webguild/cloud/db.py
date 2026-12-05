@@ -5,6 +5,8 @@ SQLite (aiosqlite) for development and tests, PostgreSQL (asyncpg) in production
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -52,13 +54,19 @@ class UTCDateTime(TypeDecorator[datetime]):
 class Database:
     def __init__(self, url: str):
         self.url = url
-        self.engine: AsyncEngine = create_async_engine(url, pool_pre_ping=True)
+        # SQLite: wait up to 30 s for another process's write (e.g. a migration).
+        connect_args = {"timeout": 30} if url.startswith("sqlite") else {}
+        self.engine: AsyncEngine = create_async_engine(url, pool_pre_ping=True,
+                                                       connect_args=connect_args)
         if url.startswith("sqlite"):
             @event.listens_for(self.engine.sync_engine, "connect")
             def _sqlite_pragmas(dbapi_conn: Any, _record: Any) -> None:
                 cursor = dbapi_conn.cursor()
                 cursor.execute("PRAGMA foreign_keys=ON")
-                cursor.execute("PRAGMA journal_mode=WAL")
+                # WAL is stored in the file: if another process holds the lock it is setting
+                # it (or already has), so carry on.
+                with contextlib.suppress(sqlite3.OperationalError):
+                    cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.close()
 
         self.sessionmaker = async_sessionmaker(self.engine, expire_on_commit=False)

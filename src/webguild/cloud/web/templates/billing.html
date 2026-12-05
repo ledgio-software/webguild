@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Billing{% endblock %}
+{% block content %}
+<hgroup>
+  <h1>Plan and billing</h1>
+  <p>You're on the <strong>{{ current_plan.label }}</strong> plan.
+    {% if org.billing_status == "manual" %}It is managed by WebGuild staff.
+    {% elif org.paid_until and org.plan != "free" %}
+      {% if org.renews %}It renews by card on {{ org.paid_until.strftime('%d %B %Y') }}.
+      {% else %}Paid until {{ org.paid_until.strftime('%d %B %Y') }}.{% endif %}
+    {% endif %}</p>
+</hgroup>
+
+{% if org.billing_status == "past_due" %}
+<article class="flash flash-error">Your last card payment didn't go through. Pay below within {{ grace_days }} days of the end of your paid time to keep your plan.</article>
+{% elif org.billing_status == "cancelled" and org.paid_until %}
+<article class="flash flash-info">Your plan won't renew. You keep it until {{ org.paid_until.strftime('%d %B %Y') }}, then move to Free. Nothing is deleted.</article>
+{% endif %}
+
+{% if not configured %}
+<article class="flash flash-info">Online payments aren't set up yet. To upgrade now, contact {{ support_email or 'support' }}.</article>
+{% endif %}
+
+<div class="grid plans">
+  {% for key, p in plans.items() %}
+  <article{% if key == org.plan %} class="current-plan"{% endif %}>
+    <header><strong>{{ p.label }}</strong>{% if key == org.plan %} <span class="badge sev-ok">Your plan</span>{% endif %}</header>
+    <p class="price">{% if key == "free" %}Free{% else %}GHS {{ prices[key] }}<small> / month</small>{% endif %}</p>
+    <ul>
+      <li>{{ p.max_sites }} website{{ 's' if p.max_sites != 1 }}, uptime every {{ (p.uptime_interval.total_seconds() // 60)|int }} min</li>
+      <li>{{ 'Daily' if p.scan_interval.days == 1 else 'Weekly' }} security scans{% if p.deep_checks %}, with deep checks{% endif %}</li>
+      <li>{{ p.max_agents }} system{{ 's' if p.max_agents != 1 }} (servers, computers)</li>
+      <li>{{ p.max_heartbeats }} heartbeats for jobs and apps</li>
+      <li>Alerts: {{ p.alert_channels|map('replace', 'email', 'email')|map('replace', 'whatsapp', 'WhatsApp')|map('replace', 'webhook', 'Slack, Teams, Discord, webhooks')|join(', ') }}</li>
+      <li>{{ p.max_members }} team member{{ 's' if p.max_members != 1 }}, {{ p.history_days }} days of history</li>
+      {% if key != "free" %}<li>PDF reports{% if key == "agency" %} with your own brand{% endif %}</li>{% endif %}
+    </ul>
+    {% if key != "free" and configured and is_owner and org.billing_status != "manual" %}
+    <form method="post" action="/billing/checkout">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="plan" value="{{ key }}">
+      <input type="hidden" name="method" value="prepaid">
+      <label>Pay ahead (Mobile Money or card)
+        <select name="months">
+          {% for months, paid in prepaid.items() %}
+          <option value="{{ months }}">{{ months }} month{{ 's' if months != 1 }}: GHS {{ prices[key] * paid }}{% if paid < months %} ({{ months - paid }} free){% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">{{ 'Add time' if key == org.plan else 'Upgrade' }}</button>
+    </form>
+    {% if card_ok[key] and not (org.renews and key == org.plan) %}
+    <form method="post" action="/billing/checkout">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="plan" value="{{ key }}">
+      <input type="hidden" name="method" value="card">
+      <button type="submit" class="secondary outline">Or pay monthly by card (renews automatically)</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </article>
+  {% endfor %}
+</div>
+{% if not is_owner %}<p><small>Only the account owner can change the plan.</small></p>{% endif %}
+
+{% if is_owner and org.renews %}
+<section>
+  <h2>Stop renewing</h2>
+  <p>You keep your plan until the end of the paid month, then move to Free. Nothing is deleted.</p>
+  <button class="danger outline" hx-post="/billing/cancel" hx-confirm="Stop renewing your plan?">Stop renewing</button>
+</section>
+{% endif %}
+
+<section>
+  <h2>Payments</h2>
+  {% if payments %}
+  <table>
+    <thead><tr><th>Date</th><th>Plan</th><th>Amount</th><th>Paid with</th><th>Reference</th></tr></thead>
+    <tbody>
+    {% for p in payments %}
+      <tr>
+        <td>{{ p.paid_at.strftime('%d %b %Y') }}</td>
+        <td>{{ plans[p.plan].label }}{% if p.months > 1 %}, {{ p.months }} months{% endif %}</td>
+        <td>{{ p.currency }} {{ '%.2f'|format(p.amount / 100) }}</td>
+        <td>{{ p.method|replace('_', ' ')|capitalize }}</td>
+        <td><small>{{ p.reference }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p><small>Paystack also emails a receipt for every payment.</small></p>
+  {% else %}
+  <p>No payments yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <details>
+    <summary>How billing works</summary>
+    <ul>
+      <li>Upgrades start as soon as the payment is confirmed.</li>
+      <li>Paying ahead adds to the time you have left on the same plan. Switching plans starts the new plan from today.</li>
+      <li>Mobile Money can't renew by itself, so we email you 7 days and 1 day before your paid time ends.</li>
+      <li>If a payment fails or your time runs out, you keep your plan for {{ grace_days }} more days, then move to Free.</li>
+      <li>Moving to a smaller plan never deletes anything. What's over the new limits (the newest first) is paused until you upgrade again.</li>
+    </ul>
+  </details>
+</section>
+{% endblock %}

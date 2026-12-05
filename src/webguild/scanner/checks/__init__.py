@@ -6,6 +6,7 @@ from webguild.scanner.checks import (  # noqa: F401
     dns,
     exposure,
     headers,
+    intel,
     securitytxt,
     supabase,
     tls,

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from webguild.cloud import decisions
+from webguild.cloud import audit, decisions
 from webguild.cloud.models import Alert, FindingDecision, FindingRow, Scan, Site
 from webguild.cloud.plans import get_plan
 from webguild.cloud.security import new_token
@@ -100,6 +100,14 @@ async def _running(db: DB, site: Site) -> bool:
     )).first() is not None
 
 
+def quantum_state(scan: Scan | None) -> str | None:
+    """"ready" or "not-ready" from the last scan's post-quantum check; None if unknown."""
+    for run in (scan.checks or []) if scan else []:
+        if run.get("check") == "post-quantum":
+            return {"passed": "ready", "found": "not-ready"}.get(run.get("outcome", ""))
+    return None
+
+
 @router.get("/{site_id}")
 async def site_detail(request: Request, db: DB, current: User, site_id: str) -> Response:
     site = await get_owned(db, Site, current.org.id, site_id)
@@ -128,6 +136,7 @@ async def site_detail(request: Request, db: DB, current: User, site_id: str) -> 
     return render(request, "site.html", {
         "site": site,
         "last_scan": last_scan,
+        "quantum": quantum_state(last_scan),
         "findings": open_findings,
         "accepted": accepted,
         "fixed": fixed,
@@ -166,6 +175,21 @@ async def scan_now(request: Request, db: DB, current: CsrfUser, site_id: str) ->
     state = _scan_state(site, await _running(db, site))
     return render(request, "partials/scan_status.html",
                   {"site": site, "scan_state": state, "message": message})
+
+
+@router.post("/{site_id}/dns/accept")
+async def accept_dns(request: Request, db: DB, current: CsrfUser, site_id: str) -> Response:
+    """The new nameservers or mail servers are the customer's own change."""
+    site = await get_owned(db, Site, current.org.id, site_id)
+    if not site.dns_current:
+        return redirect(request, f"/sites/{site.id}", flash="Nothing to accept yet.")
+    site.dns_baseline = site.dns_current
+    site.next_scan_at = utcnow()  # rescan now so the warning goes away
+    audit.record(db, current.user.email, "accept_dns", org_id=current.org.id,
+                 site=site.url, records=site.dns_current)
+    await db.commit()
+    return redirect(request, f"/sites/{site.id}", kind="success",
+                    flash="Saved as expected. We'll warn only if they change again.")
 
 
 @router.post("/{site_id}/verify")

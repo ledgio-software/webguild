@@ -12,6 +12,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 INTERVAL_SECONDS = 60
+DYNAMIC_PORTS = 49152  # Windows hands these out to programs; they change on restart
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -54,6 +55,64 @@ class WindowsInfo(_Model):
     updates_checked_at: UtcTime | None = None
 
 
+class SshInfo(_Model):
+    """The SSH server on this machine, as any SSH client sees it when connecting."""
+
+    software: str = Field(default="", max_length=100)   # e.g. OpenSSH_9.6p1
+    pq_kex: bool                                         # offers post-quantum key exchange
+    kex: list[str] = Field(default_factory=list, max_length=40)
+
+
+class Listener(_Model):
+    """A program waiting for connections on a TCP port."""
+
+    port: int = Field(ge=0, le=65535)
+    program: str | None = Field(default=None, max_length=100)  # None: not allowed to see
+    public: bool  # reachable from the network (not only from this machine)
+
+    @property
+    def key(self) -> str:
+        """What stays the same across restarts: the port, or for Windows' changing
+        high ports the program that owns them."""
+        if self.port >= DYNAMIC_PORTS and self.program:
+            return f"{self.program.lower()}:dynamic"
+        return str(self.port)
+
+
+class NetworkInfo(_Model):
+    """Signs of the attacks that tools like NetCat, ArpSpoof, Ettercap and packet sniffers
+    leave on a machine. Numbers and names only: never traffic, addresses or MACs."""
+
+    listeners: list[Listener] = Field(default_factory=list, max_length=300)
+    gateway_changed: bool | None = None  # the router's hardware address changed recently
+    gateway_shared: int | None = None    # other addresses claiming the router's address
+    sniffing: list[str] = Field(default_factory=list, max_length=20)  # promiscuous cards
+
+
+class FileChanges(_Model):
+    """Changes in the watched website folder since the baseline. Paths are relative to it."""
+
+    folder: str = Field(max_length=500)
+    files: int = Field(ge=0)                    # files watched now
+    baseline: int = 0                           # the dashboard's baseline number it matches
+    added: list[str] = Field(default_factory=list, max_length=20)
+    changed: list[str] = Field(default_factory=list, max_length=20)
+    removed: list[str] = Field(default_factory=list, max_length=20)
+    added_count: int = 0
+    changed_count: int = 0
+    removed_count: int = 0
+    scripts_added: list[str] = Field(default_factory=list, max_length=20)  # webshell risk
+    error: str | None = Field(default=None, max_length=300)
+
+
+class Security(_Model):
+    """Signs of attacks, worked out on the machine. Counts and names only, never log lines."""
+
+    failed_logins: int | None = None   # last 15 minutes (SSH, or Windows logons); None: no access
+    admins: list[str] | None = Field(default=None, max_length=100)  # administrator accounts
+    files: FileChanges | None = None
+
+
 class Report(_Model):
     agent_version: str = Field(max_length=40)
     hostname: str = Field(max_length=255)
@@ -66,6 +125,26 @@ class Report(_Model):
     services: list[Service] = Field(default_factory=list, max_length=50)
     local_url: LocalUrl | None = None
     windows: WindowsInfo | None = None
+    ssh: SshInfo | None = None
+    network: NetworkInfo | None = None
+    security: Security | None = None
+
+
+class Package(_Model):
+    name: str = Field(max_length=200)
+    version: str = Field(max_length=200)
+
+
+class Inventory(_Model):
+    """The installed packages, sent at most once a day and only when they change.
+
+    Names and versions only. ecosystem is the OSV.dev name for the operating system's
+    package database ("Debian:12", "Ubuntu:24.04:LTS", ...); None when we can't match it.
+    """
+
+    os_id: str = Field(default="", max_length=60)
+    ecosystem: str | None = Field(default=None, max_length=60)
+    packages: list[Package] = Field(default_factory=list, max_length=20_000)
 
 
 class AgentConfig(_Model):
@@ -76,6 +155,8 @@ class AgentConfig(_Model):
     services: list[str] = Field(default_factory=list, max_length=50)
     local_url: str | None = None
     disk_percent: int = 90
+    watch_folder: str | None = None   # website folder to watch for changed files
+    files_baseline: int = 0           # raised by the dashboard to accept the current files
 
 
 class EnrollRequest(_Model):

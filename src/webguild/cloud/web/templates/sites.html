@@ -16,7 +16,7 @@
   <tbody>
   {% for s in sites %}
     <tr>
-      <td><a href="/sites/{{ s.id }}"><strong>{{ s.name }}</strong></a><br><small>{{ s.url }}</small></td>
+      <td><a href="/sites/{{ s.id }}"><strong>{{ s.name }}</strong></a> {% if s.over_plan %}<span class="badge sev-medium">Paused: over your plan</span>{% endif %}<br><small>{{ s.url }}</small></td>
       <td>{{ m.uptime(s) }}</td>
       <td>{% if s.last_scan_at %}{{ m.severity(s.worst) }}{% else %}<small>Pending</small>{% endif %}</td>
       <td><small>{{ s.last_scan_at|ago }}</small></td>

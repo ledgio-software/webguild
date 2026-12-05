@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from webguild.cloud.models import (
     Agent,
     Alert,
+    Channel,
+    Delivery,
     FindingDecision,
     FindingRow,
     Heartbeat,
@@ -29,7 +31,7 @@ class NotFound(Exception):
 
 
 def owned[T: (Site, Scan, FindingRow, Alert, Invite, User, FindingDecision, Heartbeat,
-              HeartbeatPing, Agent)](
+              HeartbeatPing, Agent, Channel, Delivery)](
     model: type[T], org_id: str
 ) -> Select[tuple[T]]:
     """SELECT model WHERE org_id = :org_id — the starting point for every customer query."""
@@ -37,7 +39,7 @@ def owned[T: (Site, Scan, FindingRow, Alert, Invite, User, FindingDecision, Hear
 
 
 async def get_owned[T: (Site, Scan, FindingRow, Alert, Invite, User, FindingDecision, Heartbeat,
-                        HeartbeatPing, Agent)](
+                        HeartbeatPing, Agent, Channel, Delivery)](
     db: AsyncSession, model: type[T], org_id: str, row_id: str
 ) -> T:
     row = (await db.execute(owned(model, org_id).where(model.id == row_id))).scalar_one_or_none()

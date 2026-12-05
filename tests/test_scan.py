@@ -20,6 +20,7 @@ from webguild.core.config import ScannerConfig, SiteConfig
 from webguild.core.models import CheckOutcome, ScanReport, Severity
 from webguild.scanner.engine import scan
 from webguild.scanner.network import TlsInfo
+from webguild.scanner.pqtls import PqAnswer
 
 HOME = "<!DOCTYPE html><html><body>Welcome</body></html>"
 SITE = "https://shop.example.com/"
@@ -31,9 +32,10 @@ async def run(
     deep: bool = False,
     tls: TlsInfo | None = None,
     txt: dict[str, list[str]] | None = None,
+    pq: PqAnswer | None = None,
     only: list[str] | None = None,
 ) -> ScanReport:
-    net = FakeNetwork(handler, tls=tls, txt=GOOD_DNS if txt is None else txt)
+    net = FakeNetwork(handler, tls=tls, txt=GOOD_DNS if txt is None else txt, pq=pq)
     try:
         return await scan([SiteConfig(name="shop", url=SITE, deep=deep)],
                           ScannerConfig(timeout_seconds=5), network=net, only=only)
@@ -130,7 +132,8 @@ async def test_server_error_and_blocked_scanner() -> None:
 
 async def test_certificate_expiring_and_old_tls() -> None:
     tls = TlsInfo(verified=True, version="TLSv1.2", cert=make_cert(days_left=5))
-    report = await run(good_site, tls=tls, only=["certificate", "post-quantum"])
+    report = await run(good_site, tls=tls, pq=PqAnswer("no-tls13"),
+                       only=["certificate", "post-quantum"])
     by_id = {f.check_id: f for f in report.findings()}
     assert by_id["TLS-4"].severity is Severity.CRITICAL
     assert by_id["TLS-5"].severity is Severity.LOW

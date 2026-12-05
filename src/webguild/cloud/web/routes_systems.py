@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
-from webguild.cloud import agents
+from webguild.cloud import agents, audit
 from webguild.cloud.models import Agent, Alert
 from webguild.cloud.plans import get_plan
 from webguild.cloud.tenancy import NotFound, get_owned, owned
@@ -74,7 +74,7 @@ async def _detail(request: Request, db: DB, current: User, agent: Agent,
     return render(request, "system.html", {
         "agent": agent, "code": code, "alerts": alerts, "info": agents.summary(agent),
         "server": app_state(request).settings.base_url.rstrip("/"),
-        "disk_choices": agents.DISK_CHOICES,
+        "disk_choices": agents.DISK_CHOICES, "brute_force": agents.BRUTE_FORCE,
         "downloads": available_downloads(request),
     }, status_code=status_code)
 
@@ -131,8 +131,10 @@ async def save_settings(
     services: Annotated[str, Form(max_length=5000)] = "",
     local_url: Annotated[str, Form(max_length=2048)] = "",
     disk_percent: Annotated[int, Form()] = 90,
+    watch_folder: Annotated[str, Form(max_length=500)] = "",
 ) -> Response:
     agent = await get_owned(db, Agent, current.org.id, agent_id)
+    watch_folder = watch_folder.strip()
     names = [s.strip() for s in services.replace(",", "\n").splitlines() if s.strip()]
     local_url = local_url.strip()
     problem = None
@@ -144,16 +146,66 @@ async def save_settings(
         problem = "The local address must start with http:// or https://."
     elif disk_percent not in agents.DISK_CHOICES:
         problem = "Choose a disk warning level."
+    elif watch_folder and not agents.absolute_path(watch_folder):
+        problem = ("The website folder must be a full path, like /var/www/html or "
+                   "C:\\inetpub\\wwwroot.")
     if problem:
         return redirect(request, f"/systems/{agent.id}", flash=problem, kind="error")
     agent.name = name.strip()[:200]
     agent.watch_services = list(dict.fromkeys(names))
     agent.local_url = local_url or None
     agent.disk_percent = disk_percent
+    if (watch_folder or None) != agent.watch_folder:
+        agent.watch_folder = watch_folder or None
+        agent.files_baseline = (agent.files_baseline or 0) + 1  # new folder: new snapshot
     agent.dirty = agent.last_seen_at is not None  # recheck problems with the new settings
     await db.commit()
     return redirect(request, f"/systems/{agent.id}", kind="success",
                     flash="Saved. The agent picks up the new settings within a minute.")
+
+
+@router.post("/{agent_id}/ports/allow")
+async def allow_port(
+    request: Request, db: DB, current: CsrfUser, agent_id: str,
+    key: Annotated[str, Form()] = "",
+) -> Response:
+    """The customer says a listening port is expected ("*": every port open now)."""
+    agent = await get_owned(db, Agent, current.org.id, agent_id)
+    if not agents.allow_port(agent, key[:120]):
+        return redirect(request, f"/systems/{agent.id}", kind="error",
+                        flash="That port isn't open any more.")
+    audit.record(db, current.user.email, "allow_port", org_id=current.org.id,
+                 system=agent.name, port=key[:120])
+    await db.commit()
+    return redirect(request, f"/systems/{agent.id}", kind="success",
+                    flash="Marked as expected. We'll only warn about other new ports.")
+
+
+@router.post("/{agent_id}/admins/allow")
+async def allow_admin(
+    request: Request, db: DB, current: CsrfUser, agent_id: str,
+    name: Annotated[str, Form(max_length=200)] = "",
+) -> Response:
+    agent = await get_owned(db, Agent, current.org.id, agent_id)
+    if not agents.allow_admin(agent, name):
+        return redirect(request, f"/systems/{agent.id}", kind="error",
+                        flash="That account is no longer an administrator.")
+    audit.record(db, current.user.email, "allow_admin", org_id=current.org.id,
+                 system=agent.name, account=name)
+    await db.commit()
+    return redirect(request, f"/systems/{agent.id}", kind="success",
+                    flash=f"{name} is marked as expected.")
+
+
+@router.post("/{agent_id}/files/accept")
+async def accept_files(request: Request, db: DB, current: CsrfUser, agent_id: str) -> Response:
+    agent = await get_owned(db, Agent, current.org.id, agent_id)
+    agents.accept_files(agent)
+    audit.record(db, current.user.email, "accept_files", org_id=current.org.id,
+                 system=agent.name, folder=agent.watch_folder)
+    await db.commit()
+    return redirect(request, f"/systems/{agent.id}", kind="success",
+                    flash="Accepted. From the agent's next report, only new changes count.")
 
 
 @router.post("/{agent_id}/delete")

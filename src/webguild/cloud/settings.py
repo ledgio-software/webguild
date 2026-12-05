@@ -41,6 +41,27 @@ class CloudSettings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_from: str = "WebGuild <alerts@localhost>"
 
+    # WhatsApp alerts (Meta WhatsApp Cloud API). Without a token, WhatsApp messages are
+    # printed to the log (development). Both templates must be approved in Meta's WhatsApp
+    # Manager first: the alert template takes {{1}} = what happened, {{2}} = link; the code
+    # template takes {{1}} = a 6-digit code (an "authentication" template).
+    whatsapp_token: SecretStr | None = None
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_alert_template: str = "webguild_alert"
+    whatsapp_code_template: str = "webguild_code"
+    whatsapp_language: str = "en"
+    whatsapp_daily_limit: int = 50       # messages per account per day (they cost money)
+
+    # Paystack (payments). Without a secret key, the Billing page says payments aren't set
+    # up yet. Create two monthly plans in the Paystack dashboard (GHS, same prices as below)
+    # and put their codes here; set the webhook URL there to <base_url>/billing/paystack.
+    paystack_secret_key: SecretStr | None = None
+    paystack_plan_pro: str | None = None       # PLN_...
+    paystack_plan_agency: str | None = None
+    price_pro_ghs: int = 150                  # per month, in cedis (prepaid uses these too)
+    price_agency_ghs: int = 750
+    billing_grace_days: int = 7               # after a failed renewal or expired prepaid time
+
     # Worker
     worker_poll_seconds: float = 15.0
     worker_concurrency: int = 10
@@ -66,9 +87,16 @@ class CloudSettings(BaseSettings):
     # webguild-agent-linux-aarch64 (each with a .sha256 file) and WebGuildAgentSetup.exe.
     # When set, the dashboard offers the installers and /install-agent.sh works.
     agent_downloads: Path | None = None
+    # OSV.dev (free, no key) for known security holes in systems' installed packages.
+    # Empty turns the check off.
+    osv_api: str = "https://api.osv.dev"
+    # Google Web Risk API key (Google Cloud): checks sites against Google's malware and
+    # phishing lists. Without it that check is skipped.
+    web_risk_key: SecretStr | None = None
 
     def scanner_config(self) -> ScannerConfig:
-        return ScannerConfig(public_only=not self.allow_private_addresses)
+        key = self.web_risk_key.get_secret_value() if self.web_risk_key else None
+        return ScannerConfig(public_only=not self.allow_private_addresses, web_risk_key=key)
 
     # Login protection
     login_max_failures: int = 10

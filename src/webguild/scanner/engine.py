@@ -74,7 +74,7 @@ async def scan_site(
     return SiteReport(
         site=site.name, url=site.url, deep=deep,
         duration_ms=int((time.perf_counter() - started) * 1000),
-        findings=findings, checks=[run for run, _ in results],
+        findings=findings, checks=[run for run, _ in results], facts=ctx.facts,
     )
 
 

@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -41,6 +42,40 @@ class Organization(Base):
     plan: Mapped[str] = mapped_column(String(20), default="free")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     summary_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    # Billing (see cloud/billing.py). "manual": set by staff, never changed automatically.
+    billing_status: Mapped[str] = mapped_column(
+        String(12), default="none", server_default="none")  # none|active|cancelled|past_due|manual
+    paid_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    renews: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    paystack_customer_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    paystack_subscription_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    paystack_email_token: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted
+    reminder_sent_for: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+    # Report branding (Agency plan): the agency's own name, colour and logo on PDF reports.
+    brand_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    brand_color: Mapped[str | None] = mapped_column(String(7), nullable=True)  # #1a73e8
+    brand_logo: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # PNG/JPEG
+
+
+class Payment(Base):
+    """A Paystack payment: the receipt history, and how we avoid counting one twice."""
+
+    __tablename__ = "payments"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    reference: Mapped[str] = mapped_column(String(100), unique=True)
+    plan: Mapped[str] = mapped_column(String(20))
+    months: Mapped[int] = mapped_column(Integer, default=1)
+    amount: Mapped[int] = mapped_column(Integer)  # in the smallest unit (pesewas)
+    currency: Mapped[str] = mapped_column(String(3), default="GHS")
+    method: Mapped[str] = mapped_column(String(20), default="")  # card|mobile_money|...
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending|paid|failed
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    paid_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class User(Base):
@@ -128,10 +163,17 @@ class Site(Base):
     url: Mapped[str] = mapped_column(String(2048))
     host: Mapped[str] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # More than the plan allows (after a downgrade): kept, but not checked or alerted.
+    over_plan: Mapped[bool] = mapped_column(Boolean, default=False,
+                                            server_default=false())
 
     # Ownership verification (unlocks deep checks)
     verify_token: Mapped[str] = mapped_column(String(64))
     verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Nameservers and mail servers: the accepted ones (learnt from the first scan) and the
+    # latest seen. A difference is a possible hijack (check INT-4).
+    dns_baseline: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    dns_current: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     verify_method: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     # Scheduling
@@ -268,6 +310,9 @@ class Heartbeat(Base):
     period_seconds: Mapped[int] = mapped_column(Integer)  # how often the job runs
     grace_seconds: Mapped[int] = mapped_column(Integer)   # how late it may be
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # More than the plan allows (after a downgrade): kept, but not checked or alerted.
+    over_plan: Mapped[bool] = mapped_column(Boolean, default=False,
+                                            server_default=false())
     paused: Mapped[bool] = mapped_column(Boolean, default=False)
 
     last_ping_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -313,6 +358,9 @@ class Agent(Base):
                                         index=True)
     name: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # More than the plan allows (after a downgrade): kept, but not checked or alerted.
+    over_plan: Mapped[bool] = mapped_column(Boolean, default=False,
+                                            server_default=false())
 
     enroll_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     enroll_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -323,6 +371,15 @@ class Agent(Base):
     watch_services: Mapped[list[str]] = mapped_column(JSON, default=list)
     local_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     disk_percent: Mapped[int] = mapped_column(Integer, default=90)
+    # Listening ports that are normal on this machine (learnt from the first report, then
+    # extended when the customer allows a new one). None until the first report.
+    known_ports: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # Administrator accounts that are normal here (learnt like known_ports).
+    known_admins: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    # Website folder to watch for changed files; files_baseline goes up when the customer
+    # accepts the current files (the agent then takes a new snapshot).
+    watch_folder: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    files_baseline: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     os: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -332,6 +389,12 @@ class Agent(Base):
     report: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # the latest one
     reports: Mapped[int] = mapped_column(Integer, default=0)
     dirty: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    # Installed packages (the latest list the agent sent) and what OSV.dev knows about them.
+    inventory: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    inventory_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    vulns: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    vulns_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     # Decided by the worker.
     state: Mapped[str] = mapped_column(String(10), default="new")  # new|online|offline
@@ -348,6 +411,60 @@ class ServiceStatus(Base):
     name: Mapped[str] = mapped_column(String(20), primary_key=True)
     up_since: Mapped[datetime] = mapped_column(UTCDateTime)
     last_seen: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class Channel(Base):
+    """Somewhere besides email that alerts go: a webhook (Slack, Discord, Teams or our own
+    signed JSON) or a WhatsApp number. Webhook URLs are secrets, so they are encrypted.
+    A WhatsApp number must be confirmed with a code before it gets alerts."""
+
+    __tablename__ = "channels"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # slack|discord|teams|webhook|whatsapp
+    name: Mapped[str] = mapped_column(String(200))
+    target_encrypted: Mapped[str] = mapped_column(Text)  # URL or phone number
+    target_hint: Mapped[str] = mapped_column(String(80))  # safe to show: "hooks.slack.com/…3f"
+    signing_secret: Mapped[str | None] = mapped_column(Text, nullable=True)  # webhook, encrypted
+    min_severity: Mapped[str] = mapped_column(String(10), default="medium")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    code_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class Delivery(Base):
+    """One message to one channel, sent by the worker with retries. The text is copied in,
+    so test messages and codes need no alert."""
+
+    __tablename__ = "deliveries"
+    __table_args__ = (Index("ix_deliveries_due", "status", "next_try_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"),
+                                            index=True)
+    alert_id: Mapped[str | None] = mapped_column(
+        ForeignKey("alerts.id", ondelete="SET NULL"), nullable=True, index=True)
+    purpose: Mapped[str] = mapped_column(String(10), default="alert")  # alert|test|code
+    kind: Mapped[str] = mapped_column(String(20), default="")  # the alert's kind
+    severity: Mapped[str] = mapped_column(String(10), default="info")
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(500), default="")
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending|sent|failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_try_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Alert(Base):
@@ -370,3 +487,15 @@ class Alert(Base):
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     suppressed: Mapped[bool] = mapped_column(Boolean, default=False)  # maintenance pause
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class VulnRecord(Base):
+    """A cached OSV.dev vulnerability record (shared by every customer: public data).
+
+    Only the parts we use: summary, severity and the fixed versions per package."""
+
+    __tablename__ = "vuln_records"
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

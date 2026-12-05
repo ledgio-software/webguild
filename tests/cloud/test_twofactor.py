@@ -67,14 +67,15 @@ async def test_setup_and_login(app_client: ClientFactory, db: Database) -> None:
     await password_step(other)
     assert (await other.get("/sites")).status_code == 303  # password alone: not logged in
     assert await code_step(other, "123456") == 400
-    assert await code_step(other, code_at(secret, 1)) == 303  # next step: clock drift is ok
+    used, older = code_at(secret, 1), code_at(secret)
+    assert await code_step(other, used) == 303  # next step: clock drift is ok
     assert (await other.get("/sites")).status_code == 200
 
     # The same code cannot be used again (replay), nor an older one.
     third = app_client()
     await password_step(third)
-    assert await code_step(third, code_at(secret, 1)) == 400
-    assert await code_step(third, code_at(secret)) == 400
+    assert await code_step(third, used) == 400
+    assert await code_step(third, older) == 400
 
     # A recovery code works once.
     assert await code_step(third, codes[0].upper()) == 303
