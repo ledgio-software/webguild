@@ -94,6 +94,16 @@ class Listener(_Model):
         return str(self.port)
 
 
+class Outbound(_Model):
+    """Connections from this machine to a botnet control server or to a port that malware
+    uses. Counted per program: the remote address never leaves the machine."""
+
+    reason: str = Field(max_length=20)  # botnet, backdoor, miner, irc, tor
+    port: int = Field(ge=0, le=65535)
+    program: str | None = Field(default=None, max_length=100)
+    count: int = Field(ge=1)
+
+
 class NetworkInfo(_Model):
     """Signs of the attacks that tools like NetCat, ArpSpoof, Ettercap and packet sniffers
     leave on a machine. Numbers and names only: never traffic, addresses or MACs."""
@@ -102,6 +112,10 @@ class NetworkInfo(_Model):
     gateway_changed: bool | None = None  # the router's hardware address changed recently
     gateway_shared: int | None = None    # other addresses claiming the router's address
     sniffing: list[str] = Field(default_factory=list, max_length=20)  # promiscuous cards
+    devices: int | None = None      # other devices this machine sees on its local network
+    new_devices: int | None = None  # of those, first seen in the last 24 hours
+    outbound: list[Outbound] = Field(default_factory=list, max_length=20)
+    blocklist: int | None = None    # botnet addresses checked against (None: no list yet)
 
 
 class FileChanges(_Model):

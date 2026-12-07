@@ -70,3 +70,18 @@ def send_inventory(server: str, token: str, inv: Inventory,
     if r.status_code == 401:
         raise Revoked(_error(r))
     r.raise_for_status()
+
+
+def fetch_blocklist(server: str, token: str,
+                    transport: httpx.BaseTransport | None = None) -> list[str]:
+    """Botnet control server addresses to check this machine's connections against.
+    Raises Revoked, or httpx errors."""
+    with _client(server, transport) as c:
+        r = c.get("/v1/agent/blocklist", headers={"Authorization": f"Bearer {token}"})
+    if r.status_code == 401:
+        raise Revoked(_error(r))
+    r.raise_for_status()
+    ips = r.json().get("ips")
+    if not isinstance(ips, list):
+        raise httpx.DecodingError("no address list")
+    return [str(ip) for ip in ips[:100_000]]

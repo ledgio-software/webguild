@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from webguild.agent import state as agent_state
-from webguild.agent.client import Revoked, send_inventory, send_report
+from webguild.agent.client import Revoked, fetch_blocklist, send_inventory, send_report
 from webguild.agent.collect import SshChecker, UpdateChecker, collect
 from webguild.agent.events import EventWatch
 from webguild.agent.hardening import HardeningChecker
@@ -46,7 +46,9 @@ def run(
     the next one that gets through tells the whole story (the boot time shows restarts).
     """
     stop = stop or threading.Event()
-    updates, ssh, net = UpdateChecker(), SshChecker(), NetGuard()
+    updates, ssh = UpdateChecker(), SshChecker()
+    net = NetGuard(directory or agent_state.home())
+    guard = net if collector is None else None  # tests bring their own collector
     hardening = HardeningChecker()
     if collector is None:
         inventory = inventory or InventorySender()
@@ -70,6 +72,13 @@ def run(
                 st.config = answer.config
                 agent_state.save(st, directory)
                 log.info("new settings from the dashboard")
+            if guard is not None and guard.blocklist_due(time.monotonic()):
+                try:
+                    ips: list[str] | None = fetch_blocklist(st.server, st.token, transport)
+                except (httpx.HTTPError, ValueError) as exc:
+                    ips = None
+                    log.warning("could not fetch the botnet address list (%s)", exc)
+                guard.set_blocklist(ips, time.monotonic())
             if inventory is not None and (inv := inventory.due()) is not None:
                 try:
                     send_inventory(st.server, st.token, inv, transport)

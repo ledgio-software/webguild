@@ -12,10 +12,10 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from webguild.cloud import agents, audit, pulse
+from webguild.cloud import agents, audit, blocklist, pulse
 from webguild.cloud.models import Agent, Heartbeat
 from webguild.cloud.security import LoginLimiter, new_token, token_hash
-from webguild.cloud.web.deps import DB, client_ip
+from webguild.cloud.web.deps import DB, app_state, client_ip
 from webguild.core.agent_report import (
     EnrollRequest,
     EnrollResponse,
@@ -34,6 +34,7 @@ LIMITS = {
     "enroll": (10, 60 * 60),      # wrong enrolment codes per IP
     "report": (30, 60),           # reports per agent
     "inventory": (10, 60 * 60),   # package lists per agent
+    "blocklist": (10, 60 * 60),   # botnet address lists per agent
 }
 
 
@@ -179,6 +180,24 @@ async def agent_inventory(request: Request, db: DB) -> Response:
     agent.vulns_checked_at = None  # check the new list soon
     await db.commit()
     return _json({"ok": True, "packages": len(inv.packages)})
+
+
+@router.get("/agent/blocklist", include_in_schema=False)
+async def agent_blocklist(request: Request, db: DB) -> Response:
+    """Botnet control server addresses, for the agent to check its own connections against
+    on the machine (see cloud/blocklist.py). Fetched by agents every few hours."""
+    agent = await _agent(request, db)
+    if agent is None:
+        return _json({"error": "This agent is not registered. Enrol it again."}, 401)
+    limiter = _limiter(request, "blocklist")
+    if limiter.blocked(agent.id):
+        return _json({"error": "Too many requests."}, 429)
+    limiter.failed(agent.id)
+    state = app_state(request)
+    ips, fetched = await blocklist.addresses(db, state.network.client,
+                                             state.settings.botnet_feed, utcnow())
+    await db.commit()
+    return _json({"ips": ips, "fetched_at": fetched.isoformat() if fetched else None})
 
 
 @router.post("/agent/report", include_in_schema=False)

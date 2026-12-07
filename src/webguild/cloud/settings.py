@@ -94,6 +94,9 @@ class CloudSettings(BaseSettings):
     # Packages with one are flagged critical. Empty turns it off.
     kev_feed: str = ("https://www.cisa.gov/sites/default/files/feeds/"
                      "known_exploited_vulnerabilities.json")
+    # abuse.ch Feodo Tracker's botnet control servers (free, no key), sent to agents to
+    # check their own connections against. Empty turns it off.
+    botnet_feed: str = "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"
     # Have I Been Pwned's password ranges (free, no key). Empty switches the check off.
     pwned_passwords_api: str = "https://api.pwnedpasswords.com"
     # Google Web Risk API key (Google Cloud): checks sites against Google's malware and

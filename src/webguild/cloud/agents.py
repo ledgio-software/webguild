@@ -342,7 +342,40 @@ def network_problems(agent: Agent, n: NetworkInfo) -> dict[str, Problem]:
             "medium", f"Network card {name} is capturing all traffic on the network "
                       "(promiscuous mode). Expected only while someone runs a packet sniffer "
                       "on purpose.")
+    if n.new_devices:
+        many = n.new_devices >= NEW_DEVICES_MANY
+        found["new_devices"] = Problem(
+            "medium" if many else "low",
+            f"{n.new_devices} new device{'s' if n.new_devices != 1 else ''} joined this "
+            "machine's local network in the last 24 hours. If you don't know "
+            f"{'them' if n.new_devices != 1 else 'it'}, check your router's list of "
+            "connected devices: attackers plant small devices or join Wi-Fi to reach "
+            "servers from the inside.")
+    for o in n.outbound:
+        who = o.program or "an unknown program"
+        times = f"{o.count} connection{'s' if o.count != 1 else ''}"
+        severity, text = OUTBOUND_TEXT[o.reason]
+        found[f"outbound:{o.reason}:{o.port}:{o.program or ''}"] = Problem(
+            severity, f"{who} has {times} to {text.format(port=o.port)}")
     return found
+
+
+NEW_DEVICES_MANY = 5
+OUTBOUND_TEXT = {
+    "botnet": ("critical", "a known botnet control server (abuse.ch Feodo Tracker). This "
+                           "machine is probably infected: take it off the network, then "
+                           "check it with an up-to-date antivirus or reinstall it."),
+    "backdoor": ("high", "port {port} on the internet, the default port of hacking tools "
+                         "such as Metasploit and remote-access trojans. If you don't know "
+                         "this program, the machine may be controlled by someone else."),
+    "miner": ("high", "port {port} on the internet, used by cryptocurrency mining pools. "
+                      "Attackers install miners on servers they break into; if you didn't, "
+                      "find and remove the program."),
+    "irc": ("medium", "an IRC chat server (port {port}). Old botnets take their orders over "
+                      "IRC; servers rarely chat. If you don't know why, check the program."),
+    "tor": ("low", "the Tor network (port {port}). Malware uses Tor to hide where it "
+                   "reports to; fine if you run Tor on purpose."),
+}
 
 def boot_time(agent: Agent) -> datetime | None:
     raw = agent.report.get("boot_time") if agent.report else None

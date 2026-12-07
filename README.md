@@ -262,8 +262,13 @@ How it works:
   the customer clicks "It's expected", and backdoor ports such as 4444 or 31337 are
   critical and never learnt), the router's hardware address changing or being claimed by
   other machines (ARP spoofing, as done by ArpSpoof and Ettercap), and Linux network cards in
-  promiscuous mode (packet sniffing). It sends ports, program names, yes/no and counts, never
-  traffic, addresses or hardware addresses. **Software updates** (`agent/inventory.py`,
+  promiscuous mode (packet sniffing). Inside the network it also counts devices on the
+  local network first seen in the last 24 hours (hardware addresses are kept on the machine
+  as salted hashes; a network seen for the first time is learnt for an hour), and the
+  connections programs open to botnet control servers (abuse.ch Feodo Tracker, fetched by
+  the cloud every 6 hours and served at `GET /v1/agent/blocklist`; matched on the machine)
+  or to ports that backdoors, mining pools, IRC botnets and Tor use. It sends ports, program
+  names, yes/no and counts, never traffic, addresses or hardware addresses. **Software updates** (`agent/inventory.py`,
   `cloud/vulns.py`): on Linux the agent sends the installed source packages and versions
   (dpkg, rpm or apk) at most once a day and only when they change; the worker matches them
   against [OSV.dev](https://osv.dev) (the distributions' own advisories; free, no key, only

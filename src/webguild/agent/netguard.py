@@ -6,6 +6,10 @@
   router's address: the router's hardware address suddenly changes, or several addresses
   share it.
 - Packet sniffers put a network card in promiscuous mode to capture everyone's traffic.
+- An attacker's laptop or a planted device joins the local network: we count devices the
+  machine sees that it never saw before (their hardware addresses are hashed and stay here).
+- Infected machines phone home: connections to botnet control servers (a list the cloud
+  sends, checked here) and to ports that backdoors, miners, IRC botnets and Tor use.
 
 Only the results are sent (ports, program names, yes/no, counts): never traffic,
 addresses or hardware addresses. Every probe has a time limit and never raises.
@@ -14,8 +18,12 @@ addresses or hardware addresses. Every probe has a time limit and never raises.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import ipaddress
+import json
+import os
 import re
+import secrets
 import sys
 import time
 from dataclasses import dataclass
@@ -24,7 +32,7 @@ from pathlib import Path
 import psutil
 
 from webguild.agent.collect import _run
-from webguild.core.agent_report import Listener, NetworkInfo
+from webguild.core.agent_report import Listener, NetworkInfo, Outbound
 
 CHANGE_REMEMBERED = 24 * 3600  # a changed router address stays reported for a day
 # Interfaces that are promiscuous by design (container and VM bridges).
@@ -197,15 +205,161 @@ def sniffing() -> list[str]:
     return found[:20]
 
 
+# ------------------------------------------------------------------------------ devices
+
+
+@dataclass
+class DeviceWatch:
+    """Remembers, per local network, the devices seen there, as salted hashes of their
+    hardware addresses, in a small file next to the agent's settings, so a restart doesn't
+    make every device look new. A network seen for the first time is learnt for an hour
+    without counting anything as new (a laptop that moves isn't under attack)."""
+
+    path: Path | None = None
+    LEARN = 3600.0
+    NEW = 24 * 3600.0
+    FORGET = 30 * 24 * 3600.0
+    MAX_NETWORKS = 20
+    MAX_DEVICES = 2000
+
+    def __post_init__(self) -> None:
+        self.salt = secrets.token_hex(16)
+        self.networks: dict[str, dict[str, object]] = {}
+        self._saved_at = 0.0
+        if self.path is not None:
+            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                self.salt = str(data["salt"])
+                self.networks = dict(data["networks"])
+
+    def _hash(self, mac: str) -> str:
+        return hashlib.sha256(f"{self.salt}:{mac}".encode()).hexdigest()[:24]
+
+    def check(self, gateway: str | None, table: dict[str, str],
+              now: float) -> tuple[int | None, int | None]:
+        """(devices seen now, devices first seen in the last 24 hours)."""
+        router = table.get(gateway) if gateway else None
+        if router is None:
+            return None, None
+        here = {self._hash(mac) for ip, mac in table.items() if ip != gateway and mac != router}
+        net = self.networks.setdefault(self._hash(router), {"since": now, "devices": {}})
+        devices: dict[str, list[float]] = net["devices"]  # type: ignore[assignment]
+        learning = now - float(net["since"]) < self.LEARN  # type: ignore[arg-type]
+        changed = False
+        for h in here:
+            if h in devices:
+                devices[h][1] = now
+            elif len(devices) < self.MAX_DEVICES:
+                devices[h] = [0.0 if learning else now, now]
+                changed = True
+        for h in [h for h, (_first, last) in devices.items() if last < now - self.FORGET]:
+            del devices[h]
+            changed = True
+        net["seen"] = now
+        if len(self.networks) > self.MAX_NETWORKS:
+            oldest = min(self.networks, key=lambda k: float(self.networks[k].get("seen", 0)))
+            del self.networks[oldest]
+        if changed or now - self._saved_at > 3600:
+            self._save(now)
+        # first is 0 for devices learnt with the network: never new.
+        new = sum(1 for first, _last in devices.values() if first and first > now - self.NEW)
+        return len(here), new
+
+    def _save(self, now: float) -> None:
+        self._saved_at = now
+        if self.path is None:
+            return
+        with contextlib.suppress(OSError):
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"salt": self.salt, "networks": self.networks}),
+                           encoding="utf-8")
+            with contextlib.suppress(OSError):
+                os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+
+
+# ------------------------------------------------------------------------------ outbound
+
+# Remote ports that malware connects out to. Connections to them from a server are rare
+# enough to mention; the cloud says how sure we are for each kind.
+OUTBOUND_PORTS: dict[int, str] = {
+    **dict.fromkeys((4444, 4445, 1337, 31337, 12345, 54321), "backdoor"),  # Metasploit, RATs
+    **dict.fromkeys((3333, 14433, 14444, 45560, 45700), "miner"),  # mining pools (stratum)
+    **dict.fromkeys((6660, 6665, 6666, 6667, 6668, 6669, 6697), "irc"),  # IRC botnets
+    **dict.fromkeys((9001, 9030), "tor"),  # Tor relays
+}
+REASON_ORDER = ("botnet", "backdoor", "miner", "irc", "tor")
+
+
+def _remote(address: str) -> str | None:
+    """The address as text if it is a public one, else None."""
+    try:
+        ip = ipaddress.ip_address(address.split("%")[0])
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return str(ip) if ip.is_global else None
+
+
+def outbound(bad: frozenset[str], conns: list | None = None) -> list[Outbound]:
+    """Connections this machine opened to a botnet server or a malware port, counted per
+    (reason, port, program). Connections into our own listening ports are skipped."""
+    if conns is None:
+        try:
+            conns = psutil.net_connections(kind="tcp")
+        except (psutil.Error, OSError):
+            return []
+    listening = {c.laddr.port for c in conns if c.status == psutil.CONN_LISTEN and c.laddr}
+    counts: dict[tuple[str, int, str | None], int] = {}
+    for c in conns:
+        if (not c.raddr or c.status not in (psutil.CONN_ESTABLISHED, psutil.CONN_SYN_SENT)
+                or (c.laddr and c.laddr.port in listening)):
+            continue
+        ip = _remote(c.raddr.ip)
+        if ip is None:
+            continue
+        reason = "botnet" if ip in bad else OUTBOUND_PORTS.get(c.raddr.port)
+        if reason is None:
+            continue
+        key = (reason, c.raddr.port, _program(c.pid))
+        counts[key] = counts.get(key, 0) + 1
+    found = [Outbound(reason=r, port=port, program=prog, count=n)
+             for (r, port, prog), n in counts.items()]
+    found.sort(key=lambda o: (REASON_ORDER.index(o.reason), o.port, o.program or ""))
+    return found[:20]
+
+
 # ------------------------------------------------------------------------------ together
 
 
 class NetGuard:
-    def __init__(self) -> None:
+    BLOCKLIST_EVERY = 6 * 3600.0
+    BLOCKLIST_RETRY = 1800.0
+
+    def __init__(self, directory: Path | None = None) -> None:
         self.gateway = GatewayWatcher()
+        self.devices = DeviceWatch(directory / "devices.json" if directory else None)
+        self.bad: frozenset[str] | None = None  # botnet addresses, once the cloud sent them
+        self._next_blocklist = 0.0
+
+    def blocklist_due(self, now: float) -> bool:
+        return now >= self._next_blocklist
+
+    def set_blocklist(self, ips: list[str] | None, now: float) -> None:
+        """New addresses from the cloud, or None after a failed fetch (keep the old ones)."""
+        if ips is None:
+            self._next_blocklist = now + self.BLOCKLIST_RETRY
+            return
+        self.bad = frozenset(ip for ip in (_remote(i) for i in ips) if ip)
+        self._next_blocklist = now + self.BLOCKLIST_EVERY
 
     def collect(self) -> NetworkInfo:
         gateway, table = gateway_and_table()
         changed, shared = self.gateway.check(gateway, table, time.monotonic())
+        devices, new = self.devices.check(gateway, table, time.time())
         return NetworkInfo(listeners=listeners(), gateway_changed=changed,
-                           gateway_shared=shared, sniffing=sniffing())
+                           gateway_shared=shared, sniffing=sniffing(),
+                           devices=devices, new_devices=new,
+                           outbound=outbound(self.bad or frozenset()),
+                           blocklist=len(self.bad) if self.bad is not None else None)

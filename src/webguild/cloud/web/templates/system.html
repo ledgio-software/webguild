@@ -147,7 +147,7 @@ sudo webguild-agent install-service</code></pre>
 {% set n = r.network %}
 <section>
   <h2>Network guard</h2>
-  <p><small>Signs of backdoors, traffic redirection (ARP spoofing) and packet sniffing, checked from the machine itself. We never see its traffic.</small></p>
+  <p><small>Signs of backdoors, traffic redirection (ARP spoofing), packet sniffing, unknown devices on the local network and connections to botnets, checked from the machine itself. We never see its traffic, addresses or hardware addresses: only counts and program names.</small></p>
   <div class="grid">
     <article>
       <header><strong>Router</strong></header>
@@ -160,6 +160,17 @@ sudo webguild-agent install-service</code></pre>
       {% if n.sniffing %}<p><span class="badge sev-medium">Capturing</span> {{ n.sniffing|join(", ") }}</p>
       {% elif r.os == "linux" %}<p><span class="badge sev-ok">None</span> <small>No network card is capturing other machines' traffic.</small></p>
       {% else %}<p><small>Checked on Linux only.</small></p>{% endif %}
+    </article>
+    <article>
+      <header><strong>Local network</strong></header>
+      {% if n.devices is none %}<p><small>Couldn't read the local network on this machine.</small></p>
+      {% elif n.new_devices %}<p><span class="badge sev-{{ 'medium' if n.new_devices >= 5 else 'low' }}">{{ n.new_devices }} new</span> <small>of {{ n.devices }} device{{ 's' if n.devices != 1 }} seen. See the problems above.</small></p>
+      {% else %}<p><span class="badge sev-ok">No new devices</span> <small>{{ n.devices }} device{{ 's' if n.devices != 1 }} seen, all known for a day or more.</small></p>{% endif %}
+    </article>
+    <article>
+      <header><strong>Outgoing connections</strong></header>
+      {% if n.outbound %}<p><span class="badge sev-high">Suspicious</span> <small>{{ n.outbound|sum(attribute="count") }} connection{{ 's' if n.outbound|sum(attribute="count") != 1 }}. See the problems above.</small></p>
+      {% else %}<p><span class="badge sev-ok">Clean</span> <small>No connections to botnet servers{% if n.blocklist %} ({{ "{:,}".format(n.blocklist) }} known){% endif %} or to ports malware uses.</small></p>{% endif %}
     </article>
   </div>
   {% set public = n.listeners|selectattr("public")|list %}
