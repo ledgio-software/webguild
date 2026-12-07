@@ -52,6 +52,11 @@
           <input type="hidden" name="csrf_token" value="{{ csrf }}">
           <button type="submit" class="secondary">These changes are mine</button>
         </form>
+        {% elif f.check_id == "INT-5" %}
+        <form method="post" action="/sites/{{ site.id }}/lookalikes/accept" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary">We know these</button>
+        </form>
         {% endif %}
         <form method="post" action="/sites/{{ site.id }}/findings/{{ f.id }}/decide" class="inline">
           <input type="hidden" name="csrf_token" value="{{ csrf }}">

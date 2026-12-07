@@ -112,6 +112,24 @@ class ScanContext:
 
         return await self._cached(("ports", self.host, tuple(ports)), run)
 
+    async def domain_status(self, name: str) -> tuple[bool, bool] | None:
+        async def run() -> tuple[bool, bool] | None:
+            return await self.net.domain_status(name)
+
+        return await self._cached(("domain", name), run)
+
+    async def subdomains(self, domain: str) -> list[str] | None:
+        async def run() -> list[str] | None:
+            return await self.net.subdomains(domain)
+
+        return await self._cached(("subdomains", domain), run)
+
+    async def cname_status(self, name: str) -> tuple[str | None, bool] | None:
+        async def run() -> tuple[str | None, bool] | None:
+            return await self.net.cname_status(name)
+
+        return await self._cached(("cname", name), run)
+
     async def records(self, name: str, rtype: str) -> list[str] | None:
         async def run() -> list[str] | None:
             return await self.net.records(name, rtype)

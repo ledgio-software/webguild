@@ -41,6 +41,8 @@ class FakeNetwork(Network):
         pq: PqAnswer | None = None,
         dns: dict[tuple[str, str], list[str]] | None = None,
         ports: dict[str, list[int]] | None = None,
+        subdomains: list[str] | None = None,
+        cnames: dict[str, tuple[str | None, bool]] | None = None,
     ):
         settings = ScannerConfig(timeout_seconds=5)
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -50,6 +52,8 @@ class FakeNetwork(Network):
         self._pq = pq or PqAnswer("pq", group="X25519MLKEM768")
         self._dns = dns
         self._ports = ports or {"203.0.113.10": []}
+        self._subdomains = subdomains
+        self._cnames = cnames or {}
 
     async def tls_probe(self, host: str, port: int = 443) -> TlsInfo:
         return self._tls
@@ -59,6 +63,18 @@ class FakeNetwork(Network):
 
     async def open_ports(self, host: str, ports: list[int]) -> dict[str, list[int]] | None:
         return {ip: [p for p in found if p in ports] for ip, found in self._ports.items()}
+
+    async def subdomains(self, domain: str) -> list[str] | None:
+        return self._subdomains
+
+    async def cname_status(self, name: str) -> tuple[str | None, bool] | None:
+        return self._cnames.get(name, (None, True))
+
+    async def domain_status(self, name: str) -> tuple[bool, bool] | None:
+        dns = self._dns or {}
+        if (name, "NS") not in dns:
+            return False, False
+        return True, bool(dns.get((name, "MX")))
 
     async def records(self, name: str, rtype: str) -> list[str] | None:
         if self._dns is None:

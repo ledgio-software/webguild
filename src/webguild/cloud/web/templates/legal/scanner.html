@@ -23,6 +23,9 @@
     not face the internet (remote desktop, databases, Docker and Kubernetes control ports,
     FTP, SSH) accept connections on the site's own server. It opens a connection and closes
     it at once: nothing is sent and it never tries to log in.</li>
+  <li>It reads the site's subdomains from public certificate logs and looks up where they
+    point in DNS. On verified sites only, it loads the home page of a subdomain once when it
+    points at a hosting service, to spot an abandoned one that someone else could claim.</li>
   <li>It makes a small number of requests, spread out, never more than a few at a time.</li>
   <li>It only connects to public addresses, and to web ports except for the check above.</li>
 </ul>

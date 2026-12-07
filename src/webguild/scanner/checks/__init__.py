@@ -10,5 +10,6 @@ from webguild.scanner.checks import (  # noqa: F401
     ports,
     securitytxt,
     supabase,
+    takeover,
     tls,
 )

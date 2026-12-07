@@ -183,13 +183,31 @@ async def accept_dns(request: Request, db: DB, current: CsrfUser, site_id: str) 
     site = await get_owned(db, Site, current.org.id, site_id)
     if not site.dns_current:
         return redirect(request, f"/sites/{site.id}", flash="Nothing to accept yet.")
-    site.dns_baseline = site.dns_current
+    records = {k: v for k, v in site.dns_current.items() if k != "lookalikes"}
+    site.dns_baseline = {**(site.dns_baseline or {}), **records}
     site.next_scan_at = utcnow()  # rescan now so the warning goes away
     audit.record(db, current.user.email, "accept_dns", org_id=current.org.id,
-                 site=site.url, records=site.dns_current)
+                 site=site.url, records=records)
     await db.commit()
     return redirect(request, f"/sites/{site.id}", kind="success",
                     flash="Saved as expected. We'll warn only if they change again.")
+
+
+@router.post("/{site_id}/lookalikes/accept")
+async def accept_lookalikes(request: Request, db: DB, current: CsrfUser,
+                            site_id: str) -> Response:
+    """The look-alike domains found so far are known (the customer's own, or reported)."""
+    site = await get_owned(db, Site, current.org.id, site_id)
+    found = (site.dns_current or {}).get("lookalikes")
+    if found is None:
+        return redirect(request, f"/sites/{site.id}", flash="Nothing to accept yet.")
+    site.dns_baseline = {**(site.dns_baseline or {}), "lookalikes": found}
+    site.next_scan_at = utcnow()
+    audit.record(db, current.user.email, "accept_lookalikes", org_id=current.org.id,
+                 site=site.url, domains=found)
+    await db.commit()
+    return redirect(request, f"/sites/{site.id}", kind="success",
+                    flash="Saved. We'll warn only about look-alike domains registered from now on.")
 
 
 @router.post("/{site_id}/verify")

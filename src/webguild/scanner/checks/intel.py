@@ -1,13 +1,16 @@
 """Threat intelligence about the site's domain: expiry and transfer lock (RDAP), Google's
-malware and phishing lists (Web Risk), and nameserver or mail server changes (hijacking)."""
+malware and phishing lists (Web Risk), nameserver or mail server changes (hijacking), and
+look-alike domains registered by someone (phishing)."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 from datetime import UTC, datetime
 from urllib.parse import quote
 
+from webguild.core.lookalike import lookalikes
 from webguild.core.models import Severity
 from webguild.scanner.checks.dns import registrable_domain
 from webguild.scanner.context import ScanContext
@@ -104,3 +107,38 @@ async def dns_changes(ctx: ScanContext) -> None:
                     f"The {label} of {domain} changed from {', '.join(before) or 'none'} to "
                     f"{', '.join(current[kind]) or 'none'}.",
                     domain=domain, kind=kind, before=before, now=current[kind])
+
+
+LOOKUPS_AT_ONCE = 20
+SHOW = 15  # lookalikes named in one finding
+
+
+@check("lookalikes", ids=("INT-5",),
+       description="No new look-alike domains registered (phishing)")
+async def lookalike_domains(ctx: ScanContext) -> None:
+    domain = _domain(ctx)
+    names = lookalikes(domain)
+    limit = asyncio.Semaphore(LOOKUPS_AT_ONCE)
+
+    async def status(name: str) -> tuple[str, tuple[bool, bool] | None]:
+        async with limit:
+            return name, await ctx.domain_status(name)
+
+    results = await asyncio.gather(*(status(n) for n in names))
+    if sum(r is None for _n, r in results) > len(results) // 2:
+        raise CheckSkipped("DNS did not answer for most names")
+    registered = {name: r[1] for name, r in results if r is not None and r[0]}  # name: email
+    ctx.facts["lookalikes"] = sorted(registered)
+    known = set((ctx.site.expected_dns or {}).get("lookalikes") or [])
+    new = [n for n in registered if n not in known]  # most convincing first
+    if not new:
+        return
+    mail = [n for n in new if registered[n]]
+    shown = ", ".join(new[:SHOW]) + (f" and {len(new) - SHOW} more" if len(new) > SHOW else "")
+    detail = (f"{len(new)} domain{'s' if len(new) != 1 else ''} that look like {domain} "
+              f"{'are' if len(new) != 1 else 'is'} registered: {shown}.")
+    if mail:
+        detail += (f" {len(mail)} can send and receive email "
+                   f"({', '.join(mail[:5])}{', ...' if len(mail) > 5 else ''}).")
+    ctx.add("INT-5", Severity.MEDIUM if mail else Severity.LOW, detail,
+            domain=domain, lookalikes=new, email=mail)

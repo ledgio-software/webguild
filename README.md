@@ -65,6 +65,8 @@ Exit codes: `0` OK, `1` findings at or above `--fail-on`, `2` usage or config er
 | INT-2 | Domain has no transfer lock (RDAP status) | |
 | INT-3 | Site is on Google's malware or phishing lists (needs `WEBGUILD_WEB_RISK_KEY`) | |
 | INT-4 | Nameservers (NS) or mail servers (MX) changed since the first scan or the last accepted change: a possible domain hijack | |
+| INT-5 | Look-alike domains registered (about 200 dnstwist-style names: other endings, look-alike characters, missing, doubled, swapped or neighbouring letters, hyphens, words such as login or secure); medium when they take email. Public DNS only; reported until "We know these" | |
+| INT-6 | Subdomain takeover: subdomains from public certificate logs whose CNAME points at a name that no longer exists (critical when its domain is unregistered, high on services such as GitHub Pages, Heroku, Azure, S3). Verified sites also get one page load per pointed subdomain to spot a service's "no such site" page | |
 | NET-1 | Remote access open to the internet: RDP, VNC, Telnet, SMB/NetBIOS | deep |
 | NET-2 | A database or cache open to the internet: MySQL, PostgreSQL, SQL Server, Oracle, MongoDB, Redis, Elasticsearch, CouchDB, Memcached | deep |
 | NET-3 | A server control API open: Docker without TLS (2375), etcd, kubelet, Kubernetes API | deep |

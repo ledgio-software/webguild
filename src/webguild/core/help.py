@@ -296,6 +296,28 @@ GUIDES: dict[str, Guide] = {
         Step("If it wasn't", "Log in to your registrar and DNS provider, change the passwords, "
              "turn on two-factor login, put the old records back and contact their support."),
     ]),
+    "INT-5": Guide("Domain", more="We try about 200 look-alikes of your domain (dnstwist "
+                   "style) and report the ones registered. We only look them up in public "
+                   "DNS; we never visit them.", check_after="Press “We know these” on the "
+                   "site's page: after that, only newly registered ones are reported.", steps=[
+        Step("Check who owns it", "Look the domain up at lookup.icann.org. Yours or a "
+             "partner's? Then it's fine."),
+        Step("If it imitates you", "Report it to the registrar's abuse address (in the "
+             "lookup) and at safebrowsing.google.com/safebrowsing/report_phish."),
+        Step("Protect your name", "Set DMARC to p=reject (check DNS-2) and register the "
+             "most convincing look-alikes yourself."),
+    ]),
+    "INT-6": Guide("Domain", more="We find your subdomains in public certificate logs and "
+                   "look up where they point. For verified sites we also load each one once "
+                   "to spot a service's “no such site” page.", steps=[
+        Step("Find the record", "In your DNS provider, find the CNAME record for the "
+             "subdomain named in the finding."),
+        Step("Not used any more?", "Delete the record. This is the fix in most cases."),
+        Step("Still needed?", "Create the app, site or bucket again under your own account "
+             "with the same name, then add the domain to it."),
+        Step("If it was already taken", "Delete the record now, then check what was served "
+             "there and tell affected users."),
+    ]),
     "NET-1": Guide("Network", more="We try to connect to these ports on the addresses your "
                    "site points to; we never try to log in.", steps=[
         Step("Close the port", "In your firewall or hosting control panel (security group, "

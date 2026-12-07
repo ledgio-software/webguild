@@ -33,6 +33,12 @@ from webguild.scanner.guard import (
 from webguild.scanner.pqtls import NeedMore, PqAnswer, client_hello, parse_reply
 
 PORT_PROBES_AT_ONCE = 10
+CT_LOGS = ("https://crt.sh/?q=%25.{domain}&output=json",
+           "https://api.certspotter.com/v1/issuances?domain={domain}&include_subdomains=true"
+           "&expand=dns_names")
+CT_TIMEOUT = 45.0  # certificate log searches are slow
+CT_MAX_BYTES = 20_000_000
+MAX_SUBDOMAINS = 150
 PORT_PROBE_TIMEOUT = 3.0  # seconds; a filtered port just times out
 
 # --------------------------------------------------------------------------- HTTP
@@ -325,6 +331,80 @@ class Network:
             if is_open:
                 out[ip].append(port)
         return {ip: sorted(found) for ip, found in out.items()}
+
+    async def domain_status(self, name: str) -> tuple[bool, bool] | None:
+        """(registered, can receive email) for a domain that may belong to someone else;
+        None if DNS gave no answer. Unlike records(), a broken answer from that domain's own
+        servers means "registered", and never switches the scanner to DNS over HTTPS."""
+        if self._system_dns_broken:
+            ns = await self.records(name, "NS")
+            if ns is None:
+                return None
+            if not ns:
+                return False, False
+            mx = await self.records(name, "MX")
+            return True, any(h not in ("", ".") for h in mx or [])
+        try:
+            await self._resolver.resolve(name, "NS")
+        except dns.resolver.NXDOMAIN:
+            return False, False
+        except (dns.resolver.NoAnswer, dns.resolver.NoNameservers):
+            pass  # the name exists (or is delegated with broken servers): registered
+        except dns.exception.DNSException:
+            return None
+        try:
+            answer = await self._resolver.resolve(name, "MX")
+            mail = any(_host(r.to_text()) not in ("", ".") for r in answer)
+        except dns.exception.DNSException:
+            mail = False
+        return True, mail
+
+    async def subdomains(self, domain: str) -> list[str] | None:
+        """Names under the domain that appear in public certificate logs (crt.sh, then
+        CertSpotter), without wildcards; None if neither answered."""
+        for template in CT_LOGS:
+            try:
+                r = await self.client.get(template.format(domain=domain), timeout=CT_TIMEOUT,
+                                          headers={"Accept": "application/json"})
+                if r.status_code != 200 or len(r.content) > CT_MAX_BYTES:
+                    continue
+                data = r.json()
+            except (httpx.HTTPError, ValueError):
+                continue
+            names: set[str] = set()
+            for item in data if isinstance(data, list) else []:
+                raw = item.get("name_value") or " ".join(item.get("dns_names") or [])
+                for name in str(raw).lower().split():
+                    name = name.strip().rstrip(".")
+                    if name.endswith("." + domain) and "*" not in name:
+                        names.add(name)
+            return sorted(names)[:MAX_SUBDOMAINS]
+        return None
+
+    async def cname_status(self, name: str) -> tuple[str | None, bool] | None:
+        """(where the name points with CNAME, whether that target exists) for a subdomain;
+        (None, True) without a CNAME; None if the name itself is gone or DNS didn't answer.
+        A target that doesn't exist is a dangling record: a takeover risk."""
+        if self._system_dns_broken:
+            return None
+        try:
+            answer = await self._resolver.resolve(name, "CNAME")
+            target = _host(answer[0].to_text())
+        except dns.resolver.NoAnswer:
+            return None, True
+        except dns.exception.DNSException:  # NXDOMAIN (stale log entry), timeouts
+            return None
+        for rtype in ("A", "AAAA"):
+            try:
+                await self._resolver.resolve(target, rtype)
+                return target, True
+            except dns.resolver.NXDOMAIN:
+                return target, False
+            except dns.resolver.NoAnswer:
+                continue
+            except dns.exception.DNSException:
+                return None
+        return target, False
 
     async def records(self, name: str, rtype: str) -> list[str] | None:
         """NS or MX records as host names (lower case, no trailing dot), sorted; [] if none

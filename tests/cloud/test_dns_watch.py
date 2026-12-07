@@ -67,3 +67,36 @@ async def test_learn_warn_accept(app_client: ClientFactory, db: Database,
     assert (await site_row(db, site_id)).dns_baseline["mx"] == ["mx.attacker.example"]
     await scan_with(db, settings, site_id, moved)
     assert await int4(db, site_id) == []
+
+
+async def int5(db: Database, site_id: str) -> list[FindingRow]:
+    site = await site_row(db, site_id)
+    async with db.session() as s:
+        return list((await s.execute(select(FindingRow).where(
+            FindingRow.scan_id == site.last_scan_id, FindingRow.check_id == "INT-5"))).scalars())
+
+
+async def test_lookalikes_reported_until_known(app_client: ClientFactory, db: Database,
+                                               settings: CloudSettings) -> None:
+    _org, site_id = await make_site(db)
+    fake = {**GOOD, ("examp1e.com", "NS"): ["ns.bad.example"]}
+    await scan_with(db, settings, site_id, fake)
+    site = await site_row(db, site_id)
+    assert "lookalikes" not in site.dns_baseline  # never learnt silently
+    assert site.dns_current["lookalikes"] == ["examp1e.com"]
+    [finding] = await int5(db, site_id)
+    assert "examp1e.com" in finding.detail
+
+    client = app_client()
+    csrf = await log_in(client)
+    assert "We know these" in (await client.get(f"/sites/{site_id}")).text
+    r = await client.post(f"/sites/{site_id}/lookalikes/accept", data={"csrf_token": csrf})
+    assert r.status_code == 303
+    site = await site_row(db, site_id)
+    assert site.dns_baseline["lookalikes"] == ["examp1e.com"]
+    assert site.dns_baseline["mx"] == GOOD[("example.com", "MX")]  # DNS records untouched
+    await scan_with(db, settings, site_id, fake)
+    assert await int5(db, site_id) == []
+    # Accepting a DNS change keeps the known look-alikes.
+    await client.post(f"/sites/{site_id}/dns/accept", data={"csrf_token": csrf})
+    assert (await site_row(db, site_id)).dns_baseline["lookalikes"] == ["examp1e.com"]

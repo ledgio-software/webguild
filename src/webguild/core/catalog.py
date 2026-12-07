@@ -187,6 +187,26 @@ CATALOG: dict[str, Issue] = {
         "and DNS provider now, change their passwords, turn on two-factor login and put the "
         "records back.",
     ),
+    "INT-5": Issue(
+        "Look-alike domains registered",
+        "Someone owns domains that look like yours (a letter changed, 'login' added, another "
+        "ending). They are used for phishing emails and fake login pages that your customers "
+        "and staff can't tell apart from yours, and those that receive email can catch "
+        "messages sent to a mistyped address.",
+        "Open each one. If it's yours, keep it and point it at your site. If it imitates you, "
+        "report it to the registrar's abuse contact and to Google Safe Browsing, warn your "
+        "staff and customers, and set DMARC to reject so it can't send as your domain.",
+    ),
+    "INT-6": Issue(
+        "Subdomain can be taken over",
+        "The subdomain still points at a hosting service or a name that no longer exists. "
+        "Whoever claims it there controls pages on your own domain: they can host phishing "
+        "that passes every check, read cookies set for your domain, and get certificates "
+        "for it.",
+        "Delete the DNS record if you don't use the subdomain any more. If you do, set the "
+        "service up again (the GitHub Pages site, Heroku app, bucket, ...) under your "
+        "account before someone else does.",
+    ),
     # --- Network exposure (deep check: verified sites only) ------------------------------
     "NET-1": Issue(
         "Remote access open to the internet",

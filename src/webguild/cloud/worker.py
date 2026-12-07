@@ -572,10 +572,17 @@ class Worker:
                 return
 
             result = report.sites[0]
-            if (dns := result.facts.get("dns")) is not None:
-                site.dns_current = dns
-                if site.dns_baseline is None:
-                    site.dns_baseline = dns  # the first records seen are the reference
+            dns, look = result.facts.get("dns"), result.facts.get("lookalikes")
+            if dns is not None or look is not None:
+                current = dict(site.dns_current or {})
+                current.update(dns or {})
+                if look is not None:
+                    current["lookalikes"] = look
+                site.dns_current = current
+                if site.dns_baseline is None and dns is not None:
+                    # The first records seen are the reference. Look-alike domains are not:
+                    # they are reported until the customer says they know them.
+                    site.dns_baseline = dict(dns)
             decided = await decisions.for_site(s, site)
             # "Fixed" decisions are settled by this scan: drop them. If the problem is still
             # there it simply shows again.
