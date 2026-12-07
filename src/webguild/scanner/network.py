@@ -32,6 +32,9 @@ from webguild.scanner.guard import (
 )
 from webguild.scanner.pqtls import NeedMore, PqAnswer, client_hello, parse_reply
 
+PORT_PROBES_AT_ONCE = 10
+PORT_PROBE_TIMEOUT = 3.0  # seconds; a filtered port just times out
+
 # --------------------------------------------------------------------------- HTTP
 
 
@@ -286,6 +289,42 @@ class Network:
             writer.close()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(writer.wait_closed(), timeout=2)
+
+    async def open_ports(self, host: str, ports: list[int]) -> dict[str, list[int]] | None:
+        """Which of these ports accept a connection, per address of the host (at most 2).
+
+        Only for deep checks of verified sites. A TCP connect and an immediate close: nothing
+        is sent, so no service sees a login attempt. Public addresses only (as everywhere),
+        a few connections at a time. None if the host can't be resolved.
+        """
+        try:
+            if self.settings.public_only:
+                ips = await resolve_public(host, 443, self.settings.timeout_seconds)
+            else:
+                infos = await asyncio.get_running_loop().getaddrinfo(host, 443)
+                ips = list(dict.fromkeys(str(i[4][0]) for i in infos))
+        except (BlockedAddress, OSError, TimeoutError):
+            return None
+        limit = asyncio.Semaphore(PORT_PROBES_AT_ONCE)
+
+        async def probe(ip: str, port: int) -> tuple[str, int, bool]:
+            async with limit:
+                try:
+                    _reader, writer = await asyncio.wait_for(
+                        asyncio.open_connection(ip, port), timeout=PORT_PROBE_TIMEOUT)
+                except (OSError, TimeoutError):
+                    return ip, port, False
+                writer.close()
+                with contextlib.suppress(Exception):
+                    await writer.wait_closed()
+                return ip, port, True
+
+        results = await asyncio.gather(*(probe(ip, port) for ip in ips[:2] for port in ports))
+        out: dict[str, list[int]] = {ip: [] for ip in ips[:2]}
+        for ip, port, is_open in results:
+            if is_open:
+                out[ip].append(port)
+        return {ip: sorted(found) for ip, found in out.items()}
 
     async def records(self, name: str, rtype: str) -> list[str] | None:
         """NS or MX records as host names (lower case, no trailing dot), sorted; [] if none

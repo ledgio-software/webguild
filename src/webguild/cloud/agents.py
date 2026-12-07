@@ -231,7 +231,15 @@ def vuln_problems(agent: Agent) -> dict[str, Problem]:
     found: dict[str, Problem] = {}
     rest = []
     for v in agent.vulns or []:
-        if v["severity"] in ("critical", "high"):
+        if v.get("exploited"):
+            fix = (f"Update it to {v['fixed']} now." if v.get("fixed") else
+                   "No update yet: limit who can reach it, or turn it off, until there is.")
+            ransom = " Ransomware gangs use it." if v.get("ransomware") else ""
+            found[f"vuln:{v['package']}"] = Problem(
+                "critical", f"{v['package']} {v['version']} has a hole that attackers are "
+                            f"using right now ({', '.join(v['exploited'][:2])}, on CISA's "
+                            f"known exploited list).{ransom} {fix}")
+        elif v["severity"] in ("critical", "high"):
             holes = f"{v['count']} known security hole{'s' if v['count'] != 1 else ''}"
             found[f"vuln:{v['package']}"] = Problem(
                 v["severity"], f"{v['package']} {v['version']} has {holes} "

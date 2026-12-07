@@ -40,6 +40,7 @@ class FakeNetwork(Network):
         txt: dict[str, list[str]] | None = None,
         pq: PqAnswer | None = None,
         dns: dict[tuple[str, str], list[str]] | None = None,
+        ports: dict[str, list[int]] | None = None,
     ):
         settings = ScannerConfig(timeout_seconds=5)
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -48,12 +49,16 @@ class FakeNetwork(Network):
         self._txt = txt or {}
         self._pq = pq or PqAnswer("pq", group="X25519MLKEM768")
         self._dns = dns
+        self._ports = ports or {"203.0.113.10": []}
 
     async def tls_probe(self, host: str, port: int = 443) -> TlsInfo:
         return self._tls
 
     async def pq_probe(self, host: str, port: int = 443) -> PqAnswer:
         return self._pq
+
+    async def open_ports(self, host: str, ports: list[int]) -> dict[str, list[int]] | None:
+        return {ip: [p for p in found if p in ports] for ip, found in self._ports.items()}
 
     async def records(self, name: str, rtype: str) -> list[str] | None:
         if self._dns is None:

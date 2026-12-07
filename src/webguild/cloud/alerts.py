@@ -87,8 +87,11 @@ async def raise_alert(
     site: Site | None = None,
     heartbeat: Heartbeat | None = None,
     agent: Agent | None = None,
+    org_id: str | None = None,
+    link: str | None = None,
 ) -> Alert:
-    """Record an alert about a site, heartbeat or system and email it, unless paused."""
+    """Record an alert about a site, heartbeat or system (or, with org_id and link, about
+    the whole account) and email it, unless paused."""
     now = utcnow()
     base = settings.base_url.rstrip("/")
     if site is not None:
@@ -98,6 +101,8 @@ async def raise_alert(
         link = f"{base}/heartbeats/{heartbeat.id}"
     elif agent is not None:
         org_id, paused, link = agent.org_id, False, f"{base}/systems/{agent.id}"
+    elif org_id is not None and link is not None:
+        paused, link = False, f"{base}{link}"
     else:
         raise ValueError("an alert needs a site, a heartbeat or a system")
     alert = Alert(org_id=org_id, site_id=site.id if site else None,

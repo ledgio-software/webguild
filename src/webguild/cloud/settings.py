@@ -90,6 +90,12 @@ class CloudSettings(BaseSettings):
     # OSV.dev (free, no key) for known security holes in systems' installed packages.
     # Empty turns the check off.
     osv_api: str = "https://api.osv.dev"
+    # CISA's Known Exploited Vulnerabilities catalog (free, no key): holes attackers use now.
+    # Packages with one are flagged critical. Empty turns it off.
+    kev_feed: str = ("https://www.cisa.gov/sites/default/files/feeds/"
+                     "known_exploited_vulnerabilities.json")
+    # Have I Been Pwned's password ranges (free, no key). Empty switches the check off.
+    pwned_passwords_api: str = "https://api.pwnedpasswords.com"
     # Google Web Risk API key (Google Cloud): checks sites against Google's malware and
     # phishing lists. Without it that check is skipped.
     web_risk_key: SecretStr | None = None

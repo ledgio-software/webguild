@@ -19,8 +19,12 @@
   <li><strong>Deeper checks</strong> (for example whether <code>/.env</code> or
     <code>/.git</code> can be downloaded) run only on sites whose owner has proved ownership
     with a DNS record or a file. They are read-only and we never store file contents.</li>
+  <li>On those verified sites only, it also checks whether about 20 services that should
+    not face the internet (remote desktop, databases, Docker and Kubernetes control ports,
+    FTP, SSH) accept connections on the site's own server. It opens a connection and closes
+    it at once: nothing is sent and it never tries to log in.</li>
   <li>It makes a small number of requests, spread out, never more than a few at a time.</li>
-  <li>It only connects to public web addresses on web ports.</li>
+  <li>It only connects to public addresses, and to web ports except for the check above.</li>
 </ul>
 
 <h2>Opting out</h2>

@@ -415,11 +415,35 @@ class ApiKey(Base):
     name: Mapped[str] = mapped_column(String(100))
     prefix: Mapped[str] = mapped_column(String(16))  # safe to show: "wg_3fA9kQ2z"
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    scope: Mapped[str] = mapped_column(String(10), default="read")  # read|write
+    scope: Mapped[str] = mapped_column(String(10), default="read")  # read|write|protect
     created_by: Mapped[str] = mapped_column(String(320), default="")  # email
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class LoginEvent(Base):
+    """A login to a customer's own app, reported through the login guard API.
+
+    The user name and IP address are never stored: only keyed hashes (HMAC with a key per
+    organization), so they can be counted and compared but not read back or matched across
+    customers. Kept for 24 hours.
+    """
+
+    __tablename__ = "login_events"
+    __table_args__ = (
+        Index("ix_login_events_user", "org_id", "user_hash", "at"),
+        Index("ix_login_events_ip", "org_id", "ip_hash", "at"),
+        Index("ix_login_events_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"))
+    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    user_hash: Mapped[str] = mapped_column(String(32))
+    ip_hash: Mapped[str] = mapped_column(String(32))
+    ok: Mapped[bool] = mapped_column(Boolean)  # the password was right
+    action: Mapped[str] = mapped_column(String(10))  # what we answered: allow|challenge|block
 
 
 class ServiceStatus(Base):

@@ -229,7 +229,7 @@ sudo webguild-agent install-service</code></pre>
       <thead><tr><th></th><th>Package</th><th>Installed</th><th>Update to</th><th>Security holes</th></tr></thead>
       <tbody>
       {% for v in agent.vulns[:100] %}
-        <tr><td>{{ m.severity(v.severity) }}</td><td>{{ v.package }}</td><td><small>{{ v.version }}</small></td><td><small>{{ v.fixed }}</small></td>
+        <tr><td>{{ m.severity(v.severity) }}{% if v.exploited %}<br><span class="badge sev-critical" title="On CISA's known exploited list: attackers are using it now">Exploited</span>{% endif %}</td><td>{{ v.package }}</td><td><small>{{ v.version }}</small></td><td><small>{{ v.fixed or "no update yet" }}</small></td>
           <td><small>{% for i in v.ids[:3] %}<a href="https://osv.dev/vulnerability/{{ i }}" rel="noopener noreferrer" target="_blank">{{ i }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if v.count > 3 %} and {{ v.count - 3 }} more{% endif %}<br>{{ v.summary }}</small></td></tr>
       {% endfor %}
       </tbody>

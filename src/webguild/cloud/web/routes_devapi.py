@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from webguild.cloud import apikeys, decisions, vulns
+from webguild.cloud import apikeys, decisions, kev, vulns
 from webguild.cloud.db import Base
 from webguild.cloud.models import (
     Agent,
@@ -73,15 +73,15 @@ class Caller:
     plan: Plan
 
 
-def _limiter(request: Request, plan: Plan) -> LoginLimiter:
+def _limiter(request: Request, kind: str, plan: Plan, per_minute: int) -> LoginLimiter:
     limiters: dict[str, LoginLimiter] = app_state(request).api_limiters
-    name = f"developer:{plan.name}"
+    name = f"{kind}:{plan.name}"
     if name not in limiters:
-        limiters[name] = LoginLimiter(plan.api_per_minute, RATE_WINDOW)
+        limiters[name] = LoginLimiter(per_minute, RATE_WINDOW)
     return limiters[name]
 
 
-async def api_caller(request: Request, db: DB) -> Caller:
+async def _caller(request: Request, db: DB, *, protect: bool) -> Caller:
     key = apikeys.from_header(request.headers.get("Authorization"))
     row = await apikeys.find(db, key) if key else None
     org = await db.get(Organization, row.org_id) if row else None
@@ -89,17 +89,30 @@ async def api_caller(request: Request, db: DB) -> Caller:
         raise ApiError(401, "unauthorized",
                        "Send a valid API key: Authorization: Bearer wg_...",
                        {"WWW-Authenticate": "Bearer"})
+    if row.scope == "protect" and not protect:
+        raise ApiError(403, "protect_only_key",
+                       "This key can only use /v1/protect. Make a read key for this.")
     plan = get_plan(org.plan)
-    limiter = _limiter(request, plan)
+    # Protection calls come with every login of the customer's app: their own, larger budget.
+    per_minute = plan.protect_per_minute if protect else plan.api_per_minute
+    limiter = _limiter(request, "protect" if protect else "developer", plan, per_minute)
     if limiter.blocked(row.id):
         raise ApiError(429, "rate_limited",
-                       f"The {plan.label} plan allows {plan.api_per_minute} requests a "
+                       f"The {plan.label} plan allows {per_minute} of these requests a "
                        "minute per key. Wait a minute and try again.",
                        {"Retry-After": str(RATE_WINDOW)})
     limiter.failed(row.id)  # counts every request
     if apikeys.touch(row, utcnow()):
         await db.commit()
     return Caller(row, org, plan)
+
+
+async def api_caller(request: Request, db: DB) -> Caller:
+    return await _caller(request, db, protect=False)
+
+
+async def protect_caller(request: Request, db: DB) -> Caller:
+    return await _caller(request, db, protect=True)
 
 
 async def write_caller(caller: Annotated[Caller, Depends(api_caller)]) -> Caller:
@@ -111,6 +124,8 @@ async def write_caller(caller: Annotated[Caller, Depends(api_caller)]) -> Caller
 
 ReadKey = Annotated[Caller, Depends(api_caller)]
 WriteKey = Annotated[Caller, Depends(write_caller)]
+ProtectKey = Annotated[Caller, Depends(protect_caller)]
+
 
 async def _get[M: Base](db: DB, model: type[M], org_id: str, row_id: str) -> M:
     if len(row_id) > 64:
@@ -131,7 +146,7 @@ class Account(BaseModel):
     organization: str
     plan: str
     key_name: str
-    key_scope: Literal["read", "write"]
+    key_scope: Literal["read", "write", "protect"]
     requests_per_minute: int
 
 
@@ -198,6 +213,8 @@ class Vulnerability(BaseModel):
     fixed: str | None = Field(description="First version with the fix, when known.")
     ids: list[str] = Field(description="CVE and advisory ids.")
     summary: str
+    exploited: list[str] = Field(default_factory=list, description=(
+        "CVEs that attackers are using now (CISA's known exploited list). Fix these first."))
 
 
 class SystemOut(BaseModel):
@@ -419,7 +436,8 @@ async def get_system(request: Request, db: DB, caller: ReadKey, system_id: str) 
     agent = await _get(db, Agent, caller.org.id, system_id)
     vulns = [Vulnerability(package=v.get("package", ""), version=v.get("version", ""),
                            severity=v.get("severity", "info"), fixed=v.get("fixed"),
-                           ids=list(v.get("ids", [])), summary=v.get("summary", ""))
+                           ids=list(v.get("ids", [])), summary=v.get("summary", ""),
+                           exploited=list(v.get("exploited", [])))
              for v in agent.vulns or []]
     return SystemDetail(**_system(request, agent), vulnerabilities=vulns)
 
@@ -521,6 +539,8 @@ class VulnerableDependency(BaseModel):
     summary: str
     count: int = Field(description="Holes fixed by upgrading.")
     unfixed: int = Field(description="Further holes with no fix released yet.")
+    exploited: list[str] = Field(default_factory=list, description=(
+        "CVEs that attackers are using now (CISA's known exploited list). Fix these first."))
 
 
 class DependencyReport(BaseModel):
@@ -581,14 +601,16 @@ async def check_dependencies(request: Request, db: DB, caller: ReadKey,
     by_ecosystem: dict[str, list[lockfiles.Dependency]] = {}
     for dep in sorted(wanted):
         by_ecosystem.setdefault(dep.ecosystem, []).append(dep)
+    exploited = await kev.catalog(db, app_state(request).network.client,
+                                  app_state(request).settings.kev_feed, utcnow())
     try:
         for ecosystem, deps in by_ecosystem.items():
             inv = Inventory(ecosystem=ecosystem, packages=[
                 Package(name=d.name, version=d.version) for d in deps])
-            for v in await vulns.check(db, osv, inv, utcnow()):
+            for v in await vulns.check(db, osv, inv, utcnow(), exploited):
                 found.append(VulnerableDependency(ecosystem=ecosystem, **{
                     k: v[k] for k in ("package", "version", "severity", "fixed", "ids",
-                                      "summary", "count", "unfixed")}))
+                                      "summary", "count", "unfixed", "exploited")}))
     except vulns.OsvError:
         raise ApiError(503, "osv_unavailable",
                        "The vulnerability database did not answer. Try again in a minute.",
@@ -599,7 +621,8 @@ async def check_dependencies(request: Request, db: DB, caller: ReadKey,
         await db.rollback()
 
     order = vulns.ORDER
-    found.sort(key=lambda v: (-order.index(v.severity), v.ecosystem, v.package))
+    found.sort(key=lambda v: (not v.exploited, -order.index(v.severity), v.ecosystem,
+                              v.package))
     counts = {s: sum(1 for v in found if v.severity == s)
               for s in ("critical", "high", "medium", "low") if any(v.severity == s for v in found)}
     threshold = RANK.get(body.fail_on)

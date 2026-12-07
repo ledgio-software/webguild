@@ -65,6 +65,11 @@ Exit codes: `0` OK, `1` findings at or above `--fail-on`, `2` usage or config er
 | INT-2 | Domain has no transfer lock (RDAP status) | |
 | INT-3 | Site is on Google's malware or phishing lists (needs `WEBGUILD_WEB_RISK_KEY`) | |
 | INT-4 | Nameservers (NS) or mail servers (MX) changed since the first scan or the last accepted change: a possible domain hijack | |
+| NET-1 | Remote access open to the internet: RDP, VNC, Telnet, SMB/NetBIOS | deep |
+| NET-2 | A database or cache open to the internet: MySQL, PostgreSQL, SQL Server, Oracle, MongoDB, Redis, Elasticsearch, CouchDB, Memcached | deep |
+| NET-3 | A server control API open: Docker without TLS (2375), etcd, kubelet, Kubernetes API | deep |
+| NET-4 | FTP open (passwords and files sent unencrypted) | deep |
+| NET-5 | SSH open (info: fine with key-only logins) | deep |
 | HDR-1..6, CSP-1, CSP-2 | HSTS, CSP strictness and nonce reuse, nosniff, clickjacking, privacy headers, version leaks | |
 | CK-1 | Cookie Secure / HttpOnly / SameSite | |
 | SEC-1 | security.txt (RFC 9116) | |
@@ -82,6 +87,27 @@ Pro 120, Agency 600. Reference: `/developers/docs`; OpenAPI: `/v1/openapi.json`.
 curl -H "Authorization: Bearer wg_..." https://app.example.com/v1/sites
 curl -X POST -H "Authorization: Bearer wg_..." https://app.example.com/v1/sites/<id>/scan
 ```
+
+**Known exploited holes**: CISA's Known Exploited Vulnerabilities catalog
+(`WEBGUILD_KEV_FEED`, fetched daily, cached with the OSV records) marks packages whose holes
+attackers are using now. They are listed first, as critical whatever their score, with
+ransomware use noted, also when no update exists yet. Applies to systems and to the
+release gate. The open-services check (NET-1 to NET-5) is a TCP connect and close to about
+20 ports on the addresses a verified site points to; nothing is sent.
+
+**Protect APIs** (`/v1/protect/...`), called by the customer's app while it runs. A
+"protect only" key can call these and nothing else, so a key on an app server can't read
+the account if it leaks.
+- `login`: report each login (`attempt` before the password check, then `failure` or
+  `success`) and get `allow`, `challenge` or `block`. Rules: 5/10 failures on one account in
+  15 minutes (challenge/block), 20/50 from one address, 5 accounts failed from one address
+  in an hour (block: password spraying), 100 failures across the app in 5 minutes
+  (challenge everyone, and an "attack" alert). User names and addresses are stored only as
+  HMAC hashes keyed per organization, for 24 hours; IPv6 counts per /64.
+- `password`: k-anonymity range lookup on Have I Been Pwned (first 5 hex characters of the
+  SHA-1; padded answers). `WEBGUILD_PWNED_PASSWORDS_API` (empty switches it off).
+- `url`: Google Web Risk lookup (needs `WEBGUILD_WEB_RISK_KEY`), cached up to 30 minutes.
+Limits per key per minute: Free 120, Pro 1,200, Agency 6,000.
 
 **Release gate**: `POST /v1/dependencies/check` takes an app's lock files (requirements.txt,
 Pipfile.lock, poetry.lock, uv.lock, package-lock.json, yarn.lock, Cargo.lock, composer.lock,

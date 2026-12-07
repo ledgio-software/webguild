@@ -28,7 +28,7 @@ class Guide:
 
 
 GROUPS = ["Availability", "HTTPS and certificates", "Security headers", "Cookies",
-          "Exposed files", "Email protection", "Supabase", "Domain"]
+          "Exposed files", "Email protection", "Supabase", "Domain", "Network"]
 
 
 def header_steps(*headers: tuple[str, str]) -> list[Step]:
@@ -295,6 +295,41 @@ GUIDES: dict[str, Guide] = {
              "change as expected on the site's page."),
         Step("If it wasn't", "Log in to your registrar and DNS provider, change the passwords, "
              "turn on two-factor login, put the old records back and contact their support."),
+    ]),
+    "NET-1": Guide("Network", more="We try to connect to these ports on the addresses your "
+                   "site points to; we never try to log in.", steps=[
+        Step("Close the port", "In your firewall or hosting control panel (security group, "
+             "ufw, Windows Firewall), remove the rule that allows the port from anywhere."),
+        Step("Use a VPN", "Reach the server over WireGuard or Tailscale, or use your host's "
+             "web console."),
+        Step("Check for a break-in", "If it was open for a while, look for new user accounts "
+             "and unknown programs, and change the passwords."),
+    ]),
+    "NET-2": Guide("Network", more="Connecting is all we do; we never send a query.", steps=[
+        Step("Listen locally", "MySQL: bind-address = 127.0.0.1. PostgreSQL: listen_addresses "
+             "= 'localhost'. Redis: bind 127.0.0.1 and protected-mode yes. MongoDB: "
+             "net.bindIp: 127.0.0.1."),
+        Step("Firewall", "Block the port from the internet, even when the database has a "
+             "password."),
+        Step("Check the data", "Look for unknown databases or a ransom note table, and "
+             "change the database passwords."),
+    ]),
+    "NET-3": Guide("Network", steps=[
+        Step("Close it now", "Block the port in the firewall. For Docker, remove "
+             "-H tcp://0.0.0.0:2375 from the daemon settings."),
+        Step("Check the server", "Look for containers, pods or programs you didn't start "
+             "(crypto miners are common), and rebuild the server if you find any."),
+    ]),
+    "NET-4": Guide("Network", steps=[
+        Step("Switch to SFTP", "Most hosts and FTP programs (FileZilla, WinSCP) support SFTP "
+             "with the same login."),
+        Step("Turn FTP off", "Stop and disable the FTP service (vsftpd, ProFTPD, FileZilla "
+             "Server), then close port 21."),
+    ]),
+    "NET-5": Guide("Network", steps=[
+        Step("Keys only", "Add your SSH key, then set PasswordAuthentication no and "
+             "PermitRootLogin no, and restart SSH."),
+        Step("Optional", "Allow SSH only from your own addresses, or put it behind a VPN."),
     ]),
 
 }

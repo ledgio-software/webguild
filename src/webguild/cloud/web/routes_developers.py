@@ -15,10 +15,10 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
-from webguild.cloud import apikeys
+from webguild.cloud import apikeys, protect
 from webguild.cloud.models import ApiKey
 from webguild.cloud.tenancy import get_owned
-from webguild.cloud.web import routes_devapi
+from webguild.cloud.web import routes_devapi, routes_protect
 from webguild.cloud.web.deps import DB, CsrfUser, MaybeUser, User, app_state
 from webguild.cloud.web.render import redirect, render
 from webguild.core.models import utcnow
@@ -35,7 +35,8 @@ DESCRIPTION = (
 @cache
 def _schema(base_url: str) -> dict[str, Any]:
     schema = get_openapi(title="WebGuild API", version=API_VERSION, description=DESCRIPTION,
-                         routes=routes_devapi.router.routes, servers=[{"url": base_url}])
+                         routes=[*routes_devapi.router.routes, *routes_protect.router.routes],
+                         servers=[{"url": base_url}])
     schema.setdefault("components", {})["securitySchemes"] = {
         "apiKey": {"type": "http", "scheme": "bearer", "bearerFormat": "wg_..."}}
     schema["security"] = [{"apiKey": []}]
@@ -122,6 +123,7 @@ async def _keys(db: DB, org_id: str) -> list[ApiKey]:
 async def _page(request: Request, db: DB, current: User, **extra: Any) -> Response:
     return render(request, "developers.html", {
         "keys": await _keys(db, current.org.id),
+        "guard": await protect.stats(db, current.org.id, utcnow()),
         "is_owner": current.user.role == "owner",
         "base": app_state(request).settings.base_url.rstrip("/"),
         **extra,
@@ -144,7 +146,7 @@ async def create_key(
     if not current.user.email_verified_at:
         return await _page(request, db, current, error="Confirm your email first.")
     if scope not in apikeys.SCOPES:
-        return await _page(request, db, current, error="Choose read or write access.")
+        return await _page(request, db, current, error="Choose the key's access.")
     if await apikeys.active_count(db, current.org.id) >= apikeys.MAX_KEYS:
         return await _page(request, db, current,
                            error=f"You can have {apikeys.MAX_KEYS} keys. Revoke one first.")

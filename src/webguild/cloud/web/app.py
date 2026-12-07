@@ -50,6 +50,8 @@ class AppState:
     reset_limiter: LoginLimiter  # counts password-reset requests, not failures
     public_scan_limiter: LoginLimiter  # counts public scans per IP
     api_limiters: dict[str, LoginLimiter] = field(default_factory=dict)  # see routes_api
+    # Link checks: url -> (expires at, monotonic seconds; threat types). See routes_protect.
+    url_cache: dict[str, tuple[float, list[str]]] = field(default_factory=dict)
 
 
 def content_security_policy(nonce: str) -> str:
@@ -187,6 +189,7 @@ def create_app(
         routes_devapi,
         routes_developers,
         routes_heartbeats,
+        routes_protect,
         routes_public,
         routes_reports,
         routes_sites,
@@ -207,6 +210,7 @@ def create_app(
     app.include_router(routes_api.router)
     app.include_router(routes_developers.router)
     app.include_router(routes_devapi.router)
+    app.include_router(routes_protect.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)
     return app

@@ -226,12 +226,14 @@ async def records(s: AsyncSession, osv: Osv, ids: set[str],
     return {i: r.data for i, r in have.items()}
 
 
-async def check(s: AsyncSession, osv: Osv, inv: Inventory,
-                now: datetime) -> list[dict[str, Any]]:
+async def check(s: AsyncSession, osv: Osv, inv: Inventory, now: datetime,
+                exploited: dict[str, dict[str, str]] | None = None) -> list[dict[str, Any]]:
     """Packages with security updates waiting, worst first. Caller commits.
 
     Each item: package, version, fixed (the update to install), severity, ids, summary,
-    and unfixed (holes with no update yet, counted only)."""
+    unfixed (holes with no update yet, counted only), and exploited: the package's holes
+    on CISA's known exploited list (see kev.py). Those packages come first, as critical,
+    even when no update exists yet (fixed is then None)."""
     if not inv.ecosystem:
         return []
     hits = await osv.query(inv)
@@ -252,27 +254,36 @@ async def check(s: AsyncSession, osv: Osv, inv: Inventory,
         found = [cves[c]["severity"] for c in d["upstream"] if c in cves]
         return max(found, key=ORDER.index) if found else "medium"
 
+    exploited = exploited or {}
     out = []
     for package, ids in zip(inv.packages, hits, strict=True):
-        fixable, unfixed, fixes = [], 0, []
+        fixable, unfixed, fixes = [], [], []
+        in_use: set[str] = set()  # CISA KEV ids among this package's holes
         for vuln_id in ids:
             d = data.get(vuln_id)
             if d is None:
                 continue
+            aliases = set(d["upstream"]) | ({vuln_id} if vuln_id.startswith("CVE-") else set())
+            in_use |= aliases & exploited.keys()
             fix = fixed_in(d, inv.ecosystem, package.name, package.version)
             if fix is None:
-                unfixed += 1
+                unfixed.append((rating(d), vuln_id, d["summary"]))
                 continue
             fixable.append((rating(d), vuln_id, d["summary"]))
             fixes.append(fix)
-        if not fixable:
-            continue
-        fixable.sort(key=lambda f: ORDER.index(f[0]), reverse=True)
+        if not fixable and not in_use:
+            continue  # nothing to install and nothing urgent: not worth a line
+        holes = sorted(fixable or unfixed, key=lambda f: ORDER.index(f[0]), reverse=True)
         out.append({
             "package": package.name, "version": package.version,
-            "fixed": max(fixes, key=natural),
-            "severity": fixable[0][0], "ids": [f[1] for f in fixable][:20],
-            "count": len(fixable), "summary": fixable[0][2], "unfixed": unfixed,
+            "fixed": max(fixes, key=natural) if fixes else None,
+            # Attackers are using it: the most urgent update, whatever the score says.
+            "severity": "critical" if in_use else holes[0][0],
+            "ids": [f[1] for f in holes][:20], "count": len(fixable),
+            "summary": holes[0][2], "unfixed": len(unfixed),
+            "exploited": sorted(in_use),
+            "ransomware": any(exploited[c].get("ransomware") for c in in_use),
         })
-    out.sort(key=lambda v: (-ORDER.index(v["severity"]), -v["count"], v["package"]))
+    out.sort(key=lambda v: (not v["exploited"], -ORDER.index(v["severity"]), -v["count"],
+                            v["package"]))
     return out

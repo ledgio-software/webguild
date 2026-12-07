@@ -18,7 +18,17 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import InstrumentedAttribute
 
-from webguild.cloud import agents, billing, channels, decisions, pulse, summary, vulns
+from webguild.cloud import (
+    agents,
+    billing,
+    channels,
+    decisions,
+    kev,
+    protect,
+    pulse,
+    summary,
+    vulns,
+)
 from webguild.cloud.alerts import Mailer, raise_alert
 from webguild.cloud.db import Database
 from webguild.cloud.models import (
@@ -136,11 +146,12 @@ class Worker:
         heartbeats = await self.run_heartbeats(utcnow())  # scans may have taken a while
         checked = await self.run_vulns(utcnow())
         systems = await self.run_agents(utcnow())
+        attacks = await self.run_attacks(utcnow())
         delivered = await self.run_deliveries(utcnow())  # includes alerts raised just now
         await self._housekeeping(now)
         return {"uptime": len(uptime_ids), "scans": len(scan_ids), "public": len(public_ids),
                 "heartbeat_alerts": heartbeats, "system_alerts": systems, "vuln_checks": checked,
-                "messages": delivered}
+                "attack_alerts": attacks, "messages": delivered}
 
     async def _claim_due(
         self, column: InstrumentedAttribute[datetime], now: datetime, lease: timedelta, limit: int
@@ -197,11 +208,33 @@ class Worker:
             await s.execute(delete(PublicScan).where(
                 PublicScan.requested_at < now - PUBLIC_SCAN_KEEP))
             await s.execute(delete(Delivery).where(Delivery.created_at < now - DELIVERY_KEEP))
+            await protect.prune(s, now)
             await s.commit()
         async with self.db.session() as s:
             await summary.send_due(s, self.mailer, self.settings, now)
         async with self.db.session() as s:
             await billing.check_expiry(s, self.mailer, self.settings, now)
+
+    # ------------------------------------------------------------------ login guard
+
+    async def run_attacks(self, now: datetime) -> int:
+        """Tell customers when their app's logins are under attack (see protect.py)."""
+        async with self.db.session() as s:
+            found = await protect.waves(s, now)
+            for w in found:
+                await raise_alert(
+                    s, self.mailer, self.settings, kind="attack", severity="high",
+                    org_id=w.org_id, link="/developers",
+                    subject=f"Login attack on your app: {w.failures} failed logins in "
+                            "5 minutes",
+                    body=(f"Your app reported {w.failures} failed logins in the last 5 "
+                          f"minutes, from {w.addresses} address(es), on {w.accounts} "
+                          "account(s). This looks like password guessing or stolen "
+                          "passwords being tried.\n\nThe login guard is asking every login "
+                          "for an extra check while it lasts, and blocks addresses that try "
+                          "many accounts. Make sure your app acts on its answers "
+                          "(challenge and block), and consider requiring two-factor login."))
+        return len(found)
 
     # ------------------------------------------------------------------ alert channels
 
@@ -283,8 +316,10 @@ class Worker:
                 if agent is None or agent.inventory is None:
                     continue
                 try:
+                    exploited = await kev.catalog(s, self.net.client, self.settings.kev_feed,
+                                                  now)
                     found = await vulns.check(
-                        s, osv, Inventory.model_validate(agent.inventory), now)
+                        s, osv, Inventory.model_validate(agent.inventory), now, exploited)
                 except vulns.OsvError as exc:
                     log.warning("vulnerability check for %s failed: %s", agent_id, exc)
                     agent.vulns_checked_at = now - VULN_EVERY + VULN_RETRY

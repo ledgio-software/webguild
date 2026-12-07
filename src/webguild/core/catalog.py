@@ -187,7 +187,45 @@ CATALOG: dict[str, Issue] = {
         "and DNS provider now, change their passwords, turn on two-factor login and put the "
         "records back.",
     ),
-
+    # --- Network exposure (deep check: verified sites only) ------------------------------
+    "NET-1": Issue(
+        "Remote access open to the internet",
+        "Remote Desktop, VNC, Telnet and Windows file sharing reachable from anywhere are the "
+        "most common way ransomware gangs get in: bots try stolen and guessed passwords on "
+        "them all day, and old versions have holes that need no password at all.",
+        "Close the port in your firewall or hosting control panel. Reach the server through a "
+        "VPN (WireGuard, Tailscale) or your provider's console instead, and use two-factor "
+        "login.",
+    ),
+    "NET-2": Issue(
+        "Database open to the internet",
+        "Anyone can try to log in to the database, and many (Redis, MongoDB, Elasticsearch, "
+        "Memcached) answer without a password by default. Exposed databases are found by bots "
+        "within hours, copied, wiped and held for ransom.",
+        "Make the database listen only on 127.0.0.1 or your private network, and block the "
+        "port in the firewall. Apps on the same server don't need it open to the world.",
+    ),
+    "NET-3": Issue(
+        "Server control API open to the internet",
+        "The Docker, Kubernetes and etcd control ports give whoever reaches them control of "
+        "the server or cluster: an open Docker port (2375) means anyone can run programs on it "
+        "as the administrator.",
+        "Close the port in the firewall now. If you need remote control, use the TLS-protected "
+        "ports with client certificates, reached over a VPN.",
+    ),
+    "NET-4": Issue(
+        "Unencrypted file transfer (FTP) open",
+        "FTP sends passwords and files as plain text, so anyone on the path can read them, "
+        "and FTP logins are guessed by bots constantly.",
+        "Use SFTP (over SSH) instead and turn the FTP server off.",
+    ),
+    "NET-5": Issue(
+        "SSH open to the internet",
+        "SSH is normal on servers, but bots try passwords on it all day. It is safe with key "
+        "logins only; with passwords allowed, one weak password is enough.",
+        "Turn off password logins (PasswordAuthentication no) and root login "
+        "(PermitRootLogin no) in /etc/ssh/sshd_config, or limit SSH to your own addresses.",
+    ),
 }
 
 

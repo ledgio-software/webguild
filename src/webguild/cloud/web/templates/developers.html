@@ -15,7 +15,11 @@
   <p>Keep it on your server, in an environment variable or secrets manager. Never put it in
     a web page or a mobile app, where anyone could read it.</p>
   <p>Try it:</p>
+  {% if new_row.scope == "protect" %}
+  <pre><code>curl -H "Authorization: Bearer {{ new_key }}" -H "Content-Type: application/json" -d '{"sha1_prefix": "21BD1"}' {{ base }}/v1/protect/password</code></pre>
+  {% else %}
   <pre><code>curl -H "Authorization: Bearer {{ new_key }}" {{ base }}/v1/account</code></pre>
+  {% endif %}
 </article>
 {% endif %}
 
@@ -29,7 +33,7 @@
     <tr>
       <td>{{ k.name }}<br><small>Made by {{ k.created_by }}, {{ k.created_at|ago }}</small></td>
       <td><code>{{ k.prefix }}…</code></td>
-      <td>{{ "Read and write" if k.scope == "write" else "Read only" }}</td>
+      <td>{{ {"write": "Read and write", "protect": "Protect only"}.get(k.scope, "Read only") }}</td>
       <td>{% if k.revoked_at %}<span class="badge sev-info">Revoked</span>
           {% else %}{{ k.last_used_at|ago }}{% endif %}</td>
       <td>
@@ -59,12 +63,61 @@
         findings, systems, heartbeats and alerts</label>
       <label><input type="radio" name="scope" value="write"> Read and write: also add and
         delete sites and start scans</label>
+      <label><input type="radio" name="scope" value="protect"> Protect only: for your app's
+        servers. Login guard, breached passwords and link checks; can't see anything
+        else</label>
     </fieldset>
     <button type="submit">Make key</button>
   </form>
   {% else %}
   <p><small>Only the account owner can make and revoke keys.</small></p>
   {% endif %}
+</article>
+
+<article>
+  <h2>Protect your app</h2>
+  <p>Three checks your app can call while it runs. Use a <strong>Protect only</strong> key:
+    if it ever leaks, it can't read anything in your account.</p>
+
+  <h3>Login guard</h3>
+  <p>Catches password guessing, stolen-password lists and bots. Report each login and do
+    what the answer says: <code>allow</code>, <code>challenge</code> (ask for a code or a
+    CAPTCHA) or <code>block</code>. We keep only scrambled forms of user names and addresses,
+    for 24 hours. If a wave of failed logins hits your app, we alert you.</p>
+  {% if guard.logins %}
+  <p><small>Last 24 hours: {{ guard.logins }} logins reported, {{ guard.failures }} failed,
+    {{ guard.challenged }} challenged, {{ guard.blocked }} blocked.</small></p>
+  {% endif %}
+<pre><code># Python (requests); the same two calls work from any language
+def guard(user, ip, outcome):
+    r = requests.post("{{ base }}/v1/protect/login", timeout=3,
+                      headers={"Authorization": f"Bearer {WEBGUILD_KEY}"},
+                      json={"user": user, "ip": ip, "outcome": outcome})
+    return r.json()["action"] if r.ok else "allow"   # never lock everyone out
+
+if guard(email, ip, "attempt") == "block":
+    return refuse("Too many attempts. Try again later.")
+ok = check_password(email, password)
+action = guard(email, ip, "success" if ok else "failure")
+if ok and action == "challenge":
+    return ask_for_second_factor()</code></pre>
+
+  <h3>Breached passwords</h3>
+  <p>At sign-up and password change, refuse passwords that appeared in data breaches. Only
+    the first 5 characters of the password's SHA-1 hash are sent; the password never leaves
+    your server.</p>
+<pre><code>digest = hashlib.sha1(password.encode()).hexdigest().upper()
+r = requests.post("{{ base }}/v1/protect/password", timeout=3,
+                  headers={"Authorization": f"Bearer {WEBGUILD_KEY}"},
+                  json={"sha1_prefix": digest[:5]})
+if digest[5:] in r.json()["matches"]:
+    return "This password has appeared in a data breach. Please choose another."</code></pre>
+
+  <h3>Link check</h3>
+  <p>Before showing or following a link someone posted, ask whether it is on Google's
+    malware or phishing lists: <code>POST /v1/protect/url</code> with
+    <code>{"url": "..."}</code> answers <code>{"safe": true}</code> or the threats found.</p>
+  <p>Details: <a href="/developers/docs">API reference</a>.</p>
 </article>
 
 <article>

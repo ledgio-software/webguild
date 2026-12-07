@@ -174,7 +174,8 @@ def report(deps: dict | None, scan: dict | None, fail_on: str) -> tuple[bool, li
             lines += ["", "| Severity | Package | Installed | Upgrade to | Advisory |",
                       "|---|---|---|---|---|"]
             for v in vulnerable[:50]:
-                lines.append(f"| {v['severity']} | {v['ecosystem']} `{v['package']}` | "
+                exploited = " (exploited now)" if v.get("exploited") else ""
+                lines.append(f"| {v['severity']}{exploited} | {v['ecosystem']} `{v['package']}` | "
                              f"{v['version']} | {v.get('fixed') or 'no fix yet'} | "
                              f"{(v.get('ids') or [''])[0]} |")
             if len(vulnerable) > 50:

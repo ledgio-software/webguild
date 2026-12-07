@@ -106,6 +106,12 @@ class ScanContext:
 
         return await self._cached(("txt", name), run)
 
+    async def open_ports(self, ports: list[int]) -> dict[str, list[int]] | None:
+        async def run() -> dict[str, list[int]] | None:
+            return await self.net.open_ports(self.host, ports)
+
+        return await self._cached(("ports", self.host, tuple(ports)), run)
+
     async def records(self, name: str, rtype: str) -> list[str] | None:
         async def run() -> list[str] | None:
             return await self.net.records(name, rtype)

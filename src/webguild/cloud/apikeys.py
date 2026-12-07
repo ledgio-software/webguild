@@ -20,7 +20,7 @@ KEY_START = "wg_"
 PREFIX_LENGTH = 11          # "wg_" and 8 characters
 MAX_KEY_LENGTH = 100
 MAX_KEYS = 20               # active keys per organization
-SCOPES = ("read", "write")
+SCOPES = ("read", "write", "protect")  # protect: only /v1/protect/*
 TOUCH_EVERY = timedelta(minutes=1)  # last_used_at is updated at most this often
 
 
