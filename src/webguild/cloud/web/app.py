@@ -12,8 +12,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from webguild.cloud import pulse
 from webguild.cloud.alerts import Mailer, make_mailer
@@ -22,13 +28,16 @@ from webguild.cloud.security import LoginLimiter
 from webguild.cloud.settings import CloudSettings, get_settings
 from webguild.cloud.tenancy import NotFound
 from webguild.cloud.twofactor import check_key
+from webguild.cloud.web.bodylimit import BodyLimit
 from webguild.cloud.web.deps import LoginRequired, TwoFactorRequired
 from webguild.cloud.web.render import redirect, render
+from webguild.cloud.web.routes_devapi import ApiError, error_response
 from webguild.core.models import utcnow
 from webguild.scanner.network import Network
 
 log = logging.getLogger("webguild.web")
 STATIC_DIR = Path(__file__).parent / "static"
+API_BODY_LIMIT = 12_000_000  # the developer API's largest request (lock files)
 
 
 @dataclass
@@ -102,6 +111,7 @@ def create_app(
     app = FastAPI(title="WebGuild", lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None)
     app.state.wg = state
+    app.add_middleware(BodyLimit, prefix="/v1/", limit=API_BODY_LIMIT)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.middleware("http")
@@ -137,6 +147,28 @@ def create_app(
                         flash="Staff accounts need two-factor login. Turn it on below, "
                               "then open the admin pages again.")
 
+    @app.exception_handler(ApiError)
+    async def _api_error(_request: Request, exc: ApiError) -> Response:
+        return error_response(exc)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        if request.url.path.startswith("/v1/"):  # the developer API's error shape
+            code = {404: "not_found", 405: "method_not_allowed",
+                    413: "too_large"}.get(exc.status_code, "error")
+            return error_response(ApiError(exc.status_code, code, str(exc.detail),
+                                           dict(exc.headers or {})))
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path.startswith("/v1/"):  # the developer API's error shape
+            problems = [f"{'.'.join(str(p) for p in e.get('loc', [])[1:])}: {e.get('msg')}"
+                        for e in exc.errors()]
+            return error_response(ApiError(
+                422, "invalid_request", "; ".join(problems) or "The request is not valid."))
+        return await request_validation_exception_handler(request, exc)
+
     @app.exception_handler(NotFound)
     async def _not_found(request: Request, _exc: NotFound) -> Response:
         return render(request, "error.html", {"message": "Not found."}, status_code=404)
@@ -152,6 +184,8 @@ def create_app(
         routes_auth,
         routes_billing,
         routes_channels,
+        routes_devapi,
+        routes_developers,
         routes_heartbeats,
         routes_public,
         routes_reports,
@@ -171,6 +205,8 @@ def create_app(
     app.include_router(routes_billing.router)
     app.include_router(routes_reports.router)
     app.include_router(routes_api.router)
+    app.include_router(routes_developers.router)
+    app.include_router(routes_devapi.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)
     return app

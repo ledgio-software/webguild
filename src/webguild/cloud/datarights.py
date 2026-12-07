@@ -17,6 +17,7 @@ from webguild.cloud import audit
 from webguild.cloud.models import (
     Agent,
     Alert,
+    ApiKey,
     AuditLog,
     Channel,
     FindingRow,
@@ -48,6 +49,7 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
     chans = (await db.execute(owned(Channel, org.id))).scalars().all()
     systems = (await db.execute(owned(Agent, org.id).order_by(Agent.name))).scalars().all()
     beats = (await db.execute(owned(Heartbeat, org.id).order_by(Heartbeat.name))).scalars().all()
+    keys = (await db.execute(owned(ApiKey, org.id).order_by(ApiKey.created_at))).scalars().all()
     pings = (await db.execute(
         owned(HeartbeatPing, org.id).order_by(HeartbeatPing.at))).scalars().all()
     by_beat: dict[str, list[dict[str, Any]]] = {}
@@ -120,6 +122,11 @@ async def export_org(db: AsyncSession, org: Organization) -> dict[str, Any]:
             "subject": a.subject, "body": a.body, "created_at": _when(a.created_at),
             "sent_at": _when(a.sent_at), "suppressed": a.suppressed,
         } for a in alerts],
+        "api_keys": [{  # never the key or its hash
+            "name": k.name, "starts_with": k.prefix, "scope": k.scope,
+            "created_by": k.created_by, "created_at": _when(k.created_at),
+            "last_used_at": _when(k.last_used_at), "revoked_at": _when(k.revoked_at),
+        } for k in keys],
     }
 
 

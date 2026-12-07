@@ -1,0 +1,54 @@
+# WebGuild release gate for GitHub Actions.
+#
+#   - uses: ledgio-software/webguild/integrations/github-action@main
+#     with:
+#       url: https://app.example.com
+#       api-key: ${{ secrets.WEBGUILD_API_KEY }}
+#       site: 3f2a...            # optional: also scan this site
+#       fail-on: high            # critical | high | medium | low | never
+#
+# The result is shown in the job summary. The step fails when something is at or above
+# fail-on, or when the check could not run.
+name: WebGuild release check
+description: Stop a deploy when dependencies or the website have serious security problems.
+branding:
+  icon: shield
+  color: green
+inputs:
+  url:
+    description: Your WebGuild address.
+    required: true
+  api-key:
+    description: A WebGuild API key (read access; read and write to scan a site).
+    required: true
+  site:
+    description: Optional site id to scan now and wait for.
+    required: false
+    default: ""
+  fail-on:
+    description: critical, high, medium, low or never.
+    required: false
+    default: high
+  path:
+    description: Project folder to look for lock files in.
+    required: false
+    default: "."
+  dependencies:
+    description: Check lock files (true or false).
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WEBGUILD_URL: ${{ inputs.url }}
+        WEBGUILD_API_KEY: ${{ inputs.api-key }}
+        WEBGUILD_SITE_ID: ${{ inputs.site }}
+        WEBGUILD_FAIL_ON: ${{ inputs.fail-on }}
+        CHECK_PATH: ${{ inputs.path }}
+        CHECK_DEPENDENCIES: ${{ inputs.dependencies }}
+      run: |
+        args=(--path "$CHECK_PATH")
+        if [ "$CHECK_DEPENDENCIES" != "true" ]; then args+=(--no-dependencies); fi
+        python3 "$GITHUB_ACTION_PATH/../../src/webguild/cloud/web/static/webguild_check.py" "${args[@]}"

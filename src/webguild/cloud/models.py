@@ -402,6 +402,26 @@ class Agent(Base):
     boot_time: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
+class ApiKey(Base):
+    """A key for the developer API (/v1/...). Only a hash is kept: the key is shown once, when
+    it is made. "read" keys can look; "write" keys can also add sites and start scans.
+    Revoking keeps the row, so the list still shows what the key was."""
+
+    __tablename__ = "api_keys"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"),
+                                        index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    prefix: Mapped[str] = mapped_column(String(16))  # safe to show: "wg_3fA9kQ2z"
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scope: Mapped[str] = mapped_column(String(10), default="read")  # read|write
+    created_by: Mapped[str] = mapped_column(String(320), default="")  # email
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
 class ServiceStatus(Base):
     """Our own health: the web app records that it is up, so the worker never blames a
     customer's job for a check-in our servers could not receive."""

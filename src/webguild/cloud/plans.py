@@ -21,6 +21,7 @@ class Plan:
     max_agents: int            # servers and computers running the agent
     pdf_reports: bool = False  # download PDF reports
     white_label: bool = False  # reports carry the customer's own name and logo
+    api_per_minute: int = 30   # developer API requests per key per minute
 
 
 PLANS: dict[str, Plan] = {
@@ -29,11 +30,11 @@ PLANS: dict[str, Plan] = {
                  max_agents=1),
     "pro": Plan("pro", "Pro", 10, timedelta(days=1), timedelta(minutes=5), True, 90,
                 ("email", "whatsapp"), max_members=3, max_heartbeats=20,
-                max_agents=5, pdf_reports=True),
+                max_agents=5, pdf_reports=True, api_per_minute=120),
     "agency": Plan("agency", "Agency", 50, timedelta(days=1), timedelta(minutes=1), True, 400,
                    ("email", "whatsapp", "webhook"), max_members=10, max_heartbeats=100,
                    max_agents=25, pdf_reports=True,
-                   white_label=True),
+                   white_label=True, api_per_minute=600),
 }
 
 

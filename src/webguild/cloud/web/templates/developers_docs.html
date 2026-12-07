@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}WebGuild API reference{% endblock %}
+{% block content %}
+<article class="prose">
+<h1>WebGuild API reference</h1>
+<p>Everything in your dashboard, as JSON. Make a key on the
+  <a href="/developers">Developers page</a> and send it with every request:</p>
+<pre><code>curl -H "Authorization: Bearer wg_..." {{ base }}/v1/sites</code></pre>
+<ul>
+  <li><strong>Base address:</strong> <code>{{ base }}/v1</code></li>
+  <li><strong>Keys:</strong> read-only keys can use every GET. Endpoints marked
+    <span class="badge sev-medium">write</span> need a key with write access.</li>
+  <li><strong>Errors</strong> always look like
+    <code>{"error": {"code": "not_found", "message": "..."}}</code>. 401: missing or wrong
+    key. 403: the key can't do this, or your plan's limit. 404: not in your account.
+    429: too many requests; wait for the seconds in <code>Retry-After</code>.</li>
+  <li><strong>Rate limit:</strong> per key, per minute: Free 30, Pro 120, Agency 600.</li>
+  <li><strong>Times</strong> are ISO 8601, in UTC.</li>
+  <li><strong>For tools</strong> (Postman, code generators):
+    <a href="/v1/openapi.json">/v1/openapi.json</a>.</li>
+</ul>
+
+<h2>Endpoints</h2>
+{% for e in ref.endpoints %}
+<section class="endpoint" id="{{ e.method|lower }}-{{ e.path|replace('/', '-')|replace('{', '')|replace('}', '') }}">
+  <h3><code>{{ e.method }} {{ e.path }}</code>
+    {% if e.write %}<span class="badge sev-medium">write</span>{% endif %}</h3>
+  <p>{{ e.summary }}{% if e.description %}. {{ e.description }}{% endif %}</p>
+  {% if e.params %}
+  <table>
+    <thead><tr><th>Parameter</th><th>In</th><th>Type</th><th></th></tr></thead>
+    <tbody>
+    {% for p in e.params %}
+    <tr><td><code>{{ p.name }}</code></td><td>{{ p.in }}</td><td>{{ p.type }}</td>
+      <td>{{ p.description }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if e.body %}<p>Body (JSON): <a href="#obj-{{ e.body }}">{{ e.body }}</a></p>{% endif %}
+  <p>Answer: {{ e.status }}{% if e.returns %},
+    {% set name = e.returns.replace("list of ", "") %}
+    {% if name in ref.objects %}{{ "list of " if e.returns.startswith("list of ") }}<a href="#obj-{{ name }}">{{ name }}</a>{% else %}{{ e.returns }}{% endif %}
+    {% else %}, no body{% endif %}</p>
+</section>
+{% endfor %}
+
+<h2>Objects</h2>
+{% for name, fields in ref.objects.items() %}
+<section id="obj-{{ name }}">
+  <h3>{{ name }}</h3>
+  <table>
+    <thead><tr><th>Field</th><th>Type</th><th></th></tr></thead>
+    <tbody>
+    {% for f in fields %}
+    <tr><td><code>{{ f.name }}</code>{% if f.optional %} <small>(optional)</small>{% endif %}</td>
+      <td>{{ f.type }}</td><td>{{ f.description }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+</article>
+{% endblock %}

@@ -72,6 +72,26 @@ Exit codes: `0` OK, `1` findings at or above `--fail-on`, `2` usage or config er
 | EXP-1 | `.env`, `.git`, backups, SQL dumps, phpinfo, … publicly readable | yes |
 | SUPA-1, SUPA-2 | Supabase tables readable with the public key; service_role key leaked | yes |
 
+**Developer API**: everything in the dashboard as JSON, for the customer's own code (CI
+pipelines, internal dashboards, scripts). Owners make keys on the Developers page; a key is
+read-only or read-and-write, shown once, stored as a SHA-256 hash and can be revoked. Keys
+start with `wg_` so secret scanners can spot a leaked one. Limits per key per minute: Free 30,
+Pro 120, Agency 600. Reference: `/developers/docs`; OpenAPI: `/v1/openapi.json`.
+
+```sh
+curl -H "Authorization: Bearer wg_..." https://app.example.com/v1/sites
+curl -X POST -H "Authorization: Bearer wg_..." https://app.example.com/v1/sites/<id>/scan
+```
+
+**Release gate**: `POST /v1/dependencies/check` takes an app's lock files (requirements.txt,
+Pipfile.lock, poetry.lock, uv.lock, package-lock.json, yarn.lock, Cargo.lock, composer.lock,
+Gemfile.lock, go.mod), looks every pinned package up on OSV.dev and answers which have known
+holes, the version that fixes them, and whether the build should stop (`fail_on`). A file it
+can't read never passes. Nothing sent is stored. `webguild_check.py` (served at
+`/static/webguild_check.py`, standard library only) runs it in any CI, optionally scans a
+site and waits, and writes the GitHub job summary; `integrations/github-action` wraps it.
+Exit codes: 0 passed, 1 failed, 2 could not check.
+
 **Deep checks** request non-public paths or test database access. They only run on sites
 marked `deep: true` in the config, or with `--deep` after confirming ownership. They are
 read-only and never store file contents, keys or row values: only paths, sizes, and table

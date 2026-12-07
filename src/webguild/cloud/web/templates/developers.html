@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Developers{% endblock %}
+{% block content %}
+<h1>Developers</h1>
+<p>Use WebGuild from your own code: add sites, start scans, and read findings, systems,
+  heartbeats and alerts as JSON. Read the <a href="/developers/docs">API reference</a>.</p>
+
+{% if error %}<article class="flash flash-error" role="alert">{{ error }}</article>{% endif %}
+
+{% if new_key %}
+<article class="flash flash-success">
+  <h3>Your new key: {{ new_row.name }}</h3>
+  <p>Copy it now. <strong>We won't show it again</strong>; we only keep a scrambled copy.</p>
+  <pre><code>{{ new_key }}</code></pre>
+  <p>Keep it on your server, in an environment variable or secrets manager. Never put it in
+    a web page or a mobile app, where anyone could read it.</p>
+  <p>Try it:</p>
+  <pre><code>curl -H "Authorization: Bearer {{ new_key }}" {{ base }}/v1/account</code></pre>
+</article>
+{% endif %}
+
+<article>
+  <h2>API keys</h2>
+  {% if keys %}
+  <table>
+    <thead><tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {% for k in keys %}
+    <tr>
+      <td>{{ k.name }}<br><small>Made by {{ k.created_by }}, {{ k.created_at|ago }}</small></td>
+      <td><code>{{ k.prefix }}…</code></td>
+      <td>{{ "Read and write" if k.scope == "write" else "Read only" }}</td>
+      <td>{% if k.revoked_at %}<span class="badge sev-info">Revoked</span>
+          {% else %}{{ k.last_used_at|ago }}{% endif %}</td>
+      <td>
+        {% if is_owner and not k.revoked_at %}
+        <form method="post" action="/developers/keys/{{ k.id }}/revoke" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf }}">
+          <button type="submit" class="secondary outline">Revoke</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No keys yet.</p>
+  {% endif %}
+
+  {% if is_owner %}
+  <h3>Make a key</h3>
+  <form method="post" action="/developers/keys">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <label>Name <input name="name" maxlength="100" placeholder="Deploy pipeline" required></label>
+    <fieldset>
+      <legend>Access</legend>
+      <label><input type="radio" name="scope" value="read" checked> Read only: see sites,
+        findings, systems, heartbeats and alerts</label>
+      <label><input type="radio" name="scope" value="write"> Read and write: also add and
+        delete sites and start scans</label>
+    </fieldset>
+    <button type="submit">Make key</button>
+  </form>
+  {% else %}
+  <p><small>Only the account owner can make and revoke keys.</small></p>
+  {% endif %}
+</article>
+
+<article>
+  <h2>Release gate</h2>
+  <p>Stop a deploy when your app's libraries have known vulnerabilities, or when your
+    website has a serious problem. The check reads your lock files (package-lock.json,
+    yarn.lock, poetry.lock, uv.lock, requirements.txt, Pipfile.lock, Cargo.lock,
+    composer.lock, Gemfile.lock, go.mod), and can scan your site and wait for the result.
+    Results show in the build log; the build fails at the severity you choose.</p>
+
+  <h3>GitHub Actions</h3>
+  <p>Save a key as the repository secret <code>WEBGUILD_API_KEY</code>, then add a step:</p>
+<pre><code>- uses: ledgio-software/webguild/integrations/github-action@main
+  with:
+    url: {{ base }}
+    api-key: ${{ '{{' }} secrets.WEBGUILD_API_KEY {{ '}}' }}
+    fail-on: high          # critical, high, medium, low or never
+    # site: SITE_ID        # also scan this site (needs a read-and-write key)</code></pre>
+
+  <h3>Any other CI (GitLab, Bitbucket, Jenkins, ...)</h3>
+  <p>The check is one Python file with no dependencies:</p>
+<pre><code>curl -fsSO {{ base }}/static/webguild_check.py
+WEBGUILD_URL={{ base }} WEBGUILD_API_KEY=$WEBGUILD_API_KEY python3 webguild_check.py --fail-on high</code></pre>
+  <p><small>Exit code 0: passed. 1: a problem at or above <code>--fail-on</code>.
+    2: the check could not run (wrong key, no network), so the build doesn't pass by
+    accident. Only the lock files' text is sent, and it isn't stored.</small></p>
+</article>
+{% endblock %}

@@ -138,9 +138,22 @@ def trim(record: dict[str, Any]) -> dict[str, Any]:
             "upstream": upstream[:5], "fixed": fixed}
 
 
-def fixed_in(data: dict[str, Any], ecosystem: str, package: str) -> str | None:
-    versions = (data.get("fixed") or {}).get(f"{ecosystem}|{package}") or []
-    return versions[-1] if versions else None
+def fixed_in(data: dict[str, Any], ecosystem: str, package: str,
+             installed: str | None = None) -> str | None:
+    """The version that fixes this record for this package: the nearest one above the
+    installed version when a library fixed it on several branches (1.6 and 2.3, say)."""
+    fixed = data.get("fixed") or {}
+    versions = fixed.get(f"{ecosystem}|{package}")
+    if versions is None:  # names differ only in capitals ("Django" and "django")
+        wanted = f"{ecosystem}|{package}".casefold()
+        versions = next((v for k, v in fixed.items() if k.casefold() == wanted), None)
+    if not versions:
+        return None
+    if installed is not None:
+        above = [v for v in versions if natural(v) > natural(installed)]
+        if above:
+            return min(above, key=natural)
+    return versions[-1]
 
 
 def natural(version: str) -> tuple[tuple[int, int | str], ...]:
@@ -246,7 +259,7 @@ async def check(s: AsyncSession, osv: Osv, inv: Inventory,
             d = data.get(vuln_id)
             if d is None:
                 continue
-            fix = fixed_in(d, inv.ecosystem, package.name)
+            fix = fixed_in(d, inv.ecosystem, package.name, package.version)
             if fix is None:
                 unfixed += 1
                 continue
