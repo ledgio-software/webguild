@@ -63,6 +63,21 @@ class SshInfo(_Model):
     kex: list[str] = Field(default_factory=list, max_length=40)
 
 
+class Hardening(_Model):
+    """Weak logins and switched-off protections (see agent/hardening.py). Yes/no answers
+    only; None means unknown or not relevant on this system."""
+
+    ssh_password_login: bool | None = None   # SSH accepts passwords
+    ssh_root_login: str | None = Field(default=None, max_length=30)  # PermitRootLogin
+    ssh_empty_passwords: bool | None = None
+    firewall: str | None = Field(default=None, max_length=30)  # Linux: name, "" for none
+    auto_updates: bool | None = None         # automatic security updates on
+    firewall_off: list[str] = Field(default_factory=list, max_length=3)  # Windows profiles
+    smb1: bool | None = None                 # Windows: SMBv1 file sharing server on
+    rdp_enabled: bool | None = None
+    rdp_nla: bool | None = None              # Remote Desktop asks for login first (NLA)
+
+
 class Listener(_Model):
     """A program waiting for connections on a TCP port."""
 
@@ -128,6 +143,7 @@ class Report(_Model):
     ssh: SshInfo | None = None
     network: NetworkInfo | None = None
     security: Security | None = None
+    hardening: Hardening | None = None
 
 
 class Package(_Model):

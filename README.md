@@ -280,7 +280,14 @@ How it works:
   `files_baseline` in the settings and the agent takes a new snapshot. Only counts, account
   names and paths inside the chosen folder are sent, never log lines, IP addresses or file
   contents. `install-service` gives the agent read access to the logs (the adm group on
-  Debian/Ubuntu, Event Log Readers on Windows). The worker alerts when a system stops
+  Debian/Ubuntu, Event Log Readers on Windows). **Logins and protections**
+  (`agent/hardening.py`, every 6 hours, reading settings only): on Linux, whether SSH accepts
+  passwords (sshd_config and its includes, first value wins, Match blocks ignored, PAM
+  keyboard-interactive counted), allows root or empty passwords, whether a firewall runs
+  (ufw, firewalld, nftables) and automatic security updates are on; on Windows, from the
+  registry, firewall profiles turned off (group policy first), the SMBv1 server, and Remote
+  Desktop without Network Level Authentication. Only yes/no answers are sent; unknown is
+  never a problem. The worker alerts when a system stops
   reporting (with the same our-outage rule as Pulse), a disk passes the chosen level, a
   watched service stops, the local address fails, Defender is off, updates are waiting, SSH
   isn't quantum-ready (low), or the machine restarted; problems that clear are reported as fixed, in the same email.

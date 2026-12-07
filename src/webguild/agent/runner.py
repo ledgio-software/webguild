@@ -15,6 +15,7 @@ from webguild.agent import state as agent_state
 from webguild.agent.client import Revoked, send_inventory, send_report
 from webguild.agent.collect import SshChecker, UpdateChecker, collect
 from webguild.agent.events import EventWatch
+from webguild.agent.hardening import HardeningChecker
 from webguild.agent.inventory import InventorySender
 from webguild.agent.netguard import NetGuard
 from webguild.core.agent_report import AgentConfig, Report
@@ -46,11 +47,12 @@ def run(
     """
     stop = stop or threading.Event()
     updates, ssh, net = UpdateChecker(), SshChecker(), NetGuard()
+    hardening = HardeningChecker()
     if collector is None:
         inventory = inventory or InventorySender()
         events = EventWatch(directory or agent_state.home())
         collector = lambda cfg: collect(  # noqa: E731
-            cfg, updates, ssh=ssh, net=net, events=events)
+            cfg, updates, ssh=ssh, net=net, events=events, hardening=hardening)
     status = agent_state.read_status(directory) or agent_state.Status()
     status.name, status.server, status.agent_id = st.name, st.server, st.agent_id
     status.revoked = False

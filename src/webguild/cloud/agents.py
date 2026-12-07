@@ -20,6 +20,7 @@ from webguild.cloud.security import token_hash
 from webguild.core.agent_report import (
     INTERVAL_SECONDS,
     AgentConfig,
+    Hardening,
     NetworkInfo,
     Report,
     Security,
@@ -162,6 +163,62 @@ def problems(agent: Agent) -> dict[str, Problem]:
             "low", f"SSH ({h.software or 'the SSH server'}) doesn't offer post-quantum key "
                    "exchange, so recorded logins could be decrypted later. Upgrade to "
                    "OpenSSH 9.0 or newer.")
+    if (hd := report.hardening) is not None:
+        found.update(hardening_problems(hd))
+    return found
+
+
+SSHD = "/etc/ssh/sshd_config"
+
+
+def hardening_problems(h: Hardening) -> dict[str, Problem]:
+    """Weak logins and switched-off protections (see agent/hardening.py)."""
+    found: dict[str, Problem] = {}
+    if h.ssh_empty_passwords:
+        found["ssh_empty"] = Problem(
+            "critical", "SSH lets accounts with an empty password log in. Set "
+                        f"PermitEmptyPasswords no in {SSHD} and restart SSH.")
+    if h.ssh_root_login == "yes" and h.ssh_password_login:
+        found["ssh_root"] = Problem(
+            "high", "SSH lets root log in with a password: bots guess root passwords all day. "
+                    f"Set PermitRootLogin no (or prohibit-password) in {SSHD}.")
+    elif h.ssh_root_login == "yes":
+        found["ssh_root"] = Problem(
+            "low", f"SSH lets root log in directly. Log in as a normal user and use sudo: set "
+                   f"PermitRootLogin no in {SSHD}.")
+    if h.ssh_password_login:
+        found["ssh_passwords"] = Problem(
+            "medium", "SSH accepts passwords, so one weak password lets a bot in. Use SSH "
+                      f"keys and set PasswordAuthentication no (and KbdInteractiveAuthentication "
+                      f"no) in {SSHD}.")
+    if h.firewall == "":
+        found["firewall"] = Problem(
+            "low", "No firewall is running on this server (ufw, firewalld or nftables). Turn "
+                   "one on (sudo ufw allow OpenSSH && sudo ufw enable), unless your hosting "
+                   "provider's firewall already blocks everything you don't use.")
+    if h.auto_updates is False:
+        found["auto_updates"] = Problem(
+            "low", "Automatic security updates are off, so holes stay open until someone "
+                   "updates by hand. Turn on unattended-upgrades (Debian, Ubuntu) or "
+                   "dnf-automatic (Fedora, RHEL).")
+    if h.firewall_off:
+        public = "Public" in h.firewall_off
+        found["windows_firewall"] = Problem(
+            "high" if public else "medium",
+            f"Windows Firewall is off for {', '.join(h.firewall_off)} networks"
+            + (": on public Wi-Fi everything on this computer is reachable" if public else "")
+            + ". Turn it on in Windows Security, Firewall & network protection.")
+    if h.smb1:
+        found["smb1"] = Problem(
+            "high", "The old SMBv1 file sharing is on. WannaCry and NotPetya spread through "
+                    "it. Turn it off: Turn Windows features on or off, untick SMB 1.0/CIFS "
+                    "File Sharing Support.")
+    if h.rdp_enabled and h.rdp_nla is False:
+        found["rdp_nla"] = Problem(
+            "high", "Remote Desktop is on without Network Level Authentication, so anyone can "
+                    "reach the login screen and attack it before signing in. Turn on 'Allow "
+                    "connections only from computers running Remote Desktop with Network "
+                    "Level Authentication' in Remote Desktop settings.")
     return found
 
 

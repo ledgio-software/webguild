@@ -120,6 +120,28 @@ sudo webguild-agent install-service</code></pre>
     <p><small>{% if r.ssh.pq_kex %}Logins use post-quantum key exchange with up-to-date SSH clients.{% else %}Upgrade to OpenSSH 9.0 or newer: it offers post-quantum key exchange by default.{% endif %}</small></p>
   </article>
   {% endif %}
+  {% if r.hardening %}
+  {% set h = r.hardening %}
+  {% macro good(ok, yes, no, bad="sev-high") %}{% if ok is none %}<small>unknown</small>{% elif ok %}<span class="badge sev-ok">{{ yes }}</span>{% else %}<span class="badge {{ bad }}">{{ no }}</span>{% endif %}{% endmacro %}
+  <article>
+    <header><strong>Logins and protections</strong></header>
+    {% if h.ssh_password_login is not none %}
+    <p>SSH passwords: {{ good(not h.ssh_password_login, "Keys only", "Accepted", "sev-medium") }}
+      · root login: {{ good(h.ssh_root_login != "yes", h.ssh_root_login or "", "Allowed", "sev-low" if not h.ssh_password_login else "sev-high") }}
+      {% if h.ssh_empty_passwords %}· <span class="badge sev-critical">Empty passwords allowed</span>{% endif %}</p>
+    {% endif %}
+    {% if h.firewall is not none %}
+    <p>Firewall: {% if h.firewall %}<span class="badge sev-ok">{{ h.firewall }}</span>{% else %}<span class="badge sev-low">None found</span>{% endif %}
+      {% if h.auto_updates is not none %}· automatic security updates: {{ good(h.auto_updates, "On", "Off", "sev-low") }}{% endif %}</p>
+    {% endif %}
+    {% if r.os == "windows" %}
+    <p>Firewall: {% if h.firewall_off %}<span class="badge {{ 'sev-high' if 'Public' in h.firewall_off else 'sev-medium' }}">Off for {{ h.firewall_off|join(", ") }}</span>{% else %}<span class="badge sev-ok">On</span>{% endif %}
+      · SMBv1: {{ good(not h.smb1 if h.smb1 is not none else none, "Off", "On") }}</p>
+    <p>Remote Desktop: {% if not h.rdp_enabled %}<span class="badge sev-ok">Off</span>{% else %}On, {{ good(h.rdp_nla, "with NLA", "without NLA") }}{% endif %}</p>
+    {% endif %}
+    <p><small>Checked every 6 hours by reading settings; nothing is changed.</small></p>
+  </article>
+  {% endif %}
 </div>
 {% if r.network %}
 {% set n = r.network %}

@@ -35,6 +35,7 @@ from webguild.core.agent_report import (
 
 if TYPE_CHECKING:
     from webguild.agent.events import EventWatch
+    from webguild.agent.hardening import HardeningChecker
     from webguild.agent.netguard import NetGuard
 
 log = logging.getLogger("webguild.agent")
@@ -287,7 +288,8 @@ class SshChecker:
 
 def collect(config: AgentConfig, updates: UpdateChecker | None = None,
             cpu_sample: float = 1.0, ssh: SshChecker | None = None,
-            net: NetGuard | None = None, events: EventWatch | None = None) -> Report:
+            net: NetGuard | None = None, events: EventWatch | None = None,
+            hardening: HardeningChecker | None = None) -> Report:
     windows = None
     if sys.platform == "win32":
         on, age = defender()
@@ -312,4 +314,5 @@ def collect(config: AgentConfig, updates: UpdateChecker | None = None,
         ssh=ssh.get() if ssh else ssh_info(),
         network=net.collect() if net else None,
         security=events.collect(config) if events else None,
+        hardening=hardening.get() if hardening else None,
     )
