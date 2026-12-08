@@ -32,6 +32,7 @@ from webguild.core.grade import grade
 
 PERIOD = timedelta(days=30)
 SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
+SERIOUS = ("critical", "high", "medium")  # worth a full write-up; the rest are grouped
 SEVERITY_COLORS = {"critical": (176, 0, 32), "high": (214, 69, 65), "medium": (230, 145, 30),
                    "low": (70, 130, 180), "info": (120, 120, 120)}
 DEFAULT_COLOR = "#1a5fb4"
@@ -245,6 +246,36 @@ class Report(FPDF):
             self.cell(width - 6, 5, self.fit(plain(note), width - 6))
         self.set_y(y + 30)
 
+    def callout(self, f: FindingRow) -> None:
+        """The one problem to read first: what it is, what an attacker could do, the fix."""
+        self.heading("What matters most")
+        r, g, b = SEVERITY_COLORS.get(f.severity, SEVERITY_COLORS["info"])
+        self.set_fill_color(r, g, b)
+        self.rect(self.l_margin, self.get_y(), self.w - self.l_margin - self.r_margin, 1,
+                  style="F")
+        self.ln(3)
+        self.tag(f.severity)
+        self.set_font("Helvetica", "B", 11)
+        self.set_text_color(25)
+        self.multi_cell(0, 5.5, plain(f.title), new_x="LMARGIN", new_y="NEXT")
+        if f.why:
+            self.para(f"Why it matters: {f.why}", 9.5, 60)
+        if f.fix:
+            self.para(f"How to fix: {f.fix}", 9.5, 30)
+        self.ln(3)
+
+    def small_fix(self, f: FindingRow) -> None:
+        """A minor finding in one line: tag, title, and the fix, no long explanation."""
+        if self.get_y() > self.h - 24:
+            self.add_page()
+        self.tag(f.severity)
+        self.set_font("Helvetica", "B", 9)
+        self.set_text_color(40)
+        self.multi_cell(0, 5, plain(f.title), new_x="LMARGIN", new_y="NEXT")
+        if f.fix:
+            self.para(f"Fix: {f.fix}", 8.5, 90)
+        self.ln(1.5)
+
     def problem(self, f: FindingRow) -> None:
         if self.get_y() > self.h - 50:
             self.add_page()
@@ -288,11 +319,24 @@ class Report(FPDF):
                 self.para(f"... and {len(d.open_problems) - 5} more.", 9, 110)
             return
         self.para(d.grade_summary, 10, 60)
-        self.heading("Problems to fix")
+        serious = [f for f in d.open_problems if f.severity in SERIOUS]
+        minor = [f for f in d.open_problems if f.severity not in SERIOUS]
         if not d.open_problems:
-            self.para("No open problems in the latest scan.", 10, 60)
-        for f in d.open_problems:
-            self.problem(f)
+            self.heading("Problems to fix")
+            self.para("No open problems in the latest scan. Well done.", 10, 60)
+        if serious:
+            self.callout(serious[0])
+        if len(serious) > 1:
+            self.heading("Other problems to fix")
+            for f in serious[1:]:
+                self.problem(f)
+        if minor:
+            self.heading("Smaller improvements")
+            if not serious:
+                self.para("Nothing urgent. These are good-practice fixes your developer can "
+                          "make whenever convenient.", 9.5, 60)
+            for f in minor:
+                self.small_fix(f)
         if d.accepted:
             self.heading("Accepted risks")
             for f, decision in d.accepted:

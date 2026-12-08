@@ -63,7 +63,8 @@ async def test_site_report_contents(db: Database) -> None:
         pdf = await reports.site_pdf(s, org, site, utcnow())
         data = await reports.site_data(s, site, utcnow())
     assert pdf.startswith(b"%PDF")
-    for text in (b"Security and uptime report: Shop", b"Problems to fix", b"No HSTS header",
+    for text in (b"Security and uptime report: Shop", b"What matters most",
+                 b"No HSTS header", b"Other problems to fix",
                  b"No DMARC record - spoofing possible", b"Accepted risks",
                  b"Only used on http test pages", b"Made with WebGuild"):
         assert text in pdf, text
@@ -71,6 +72,25 @@ async def test_site_report_contents(db: Database) -> None:
     assert 99.8 < data.uptime_percent < 99.9  # 1 hour of 30 days
     assert data.grade_letter is not None
     assert [f.check_id for f in data.open_problems] == ["H1", "E1"]
+
+
+async def test_report_with_only_small_findings_groups_them(db: Database) -> None:
+    org_id, site_id = await make_site(db, plan="pro")
+    now = utcnow()
+    async with db.session() as s:
+        scan = Scan(org_id=org_id, site_id=site_id, status="done", started_at=now,
+                    finished_at=now, worst="low")
+        s.add(scan)
+        await s.flush()
+        s.add(FindingRow(org_id=org_id, site_id=site_id, scan_id=scan.id, check_id="SEC-1",
+                         title="No security.txt", severity="low", rank=0, detail="",
+                         why="Researchers can't report a hole.", fix="Publish one."))
+        await s.execute(update(Site).where(Site.id == site_id).values(
+            last_scan_id=scan.id, last_scan_at=now))
+        org, site = await s.get(Organization, org_id), await s.get(Site, site_id)
+        pdf = await reports.site_pdf(s, org, site, now)
+    assert b"Smaller improvements" in pdf and b"Nothing urgent" in pdf
+    assert b"What matters most" not in pdf  # nothing serious to headline
 
 
 async def test_agency_reports_carry_the_agency_brand(db: Database) -> None:
