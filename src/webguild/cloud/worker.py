@@ -41,6 +41,7 @@ from webguild.cloud.models import (
     Organization,
     PublicScan,
     Scan,
+    SecurityEvent,
     ServiceStatus,
     Site,
 )
@@ -66,6 +67,7 @@ SERIOUS = Severity.HIGH.rank
 PUBLIC_SCAN_TIMEOUT = timedelta(minutes=10)
 DELIVERY_KEEP = timedelta(days=30)
 PUBLIC_SCAN_KEEP = timedelta(days=30)
+SECURITY_EVENT_KEEP = timedelta(days=30)
 # What a public report shows. No evidence: only what any visitor could see for themselves.
 PUBLIC_FINDING_FIELDS = {"check_id", "severity", "title", "detail", "why", "fix"}
 
@@ -208,6 +210,8 @@ class Worker:
             await s.execute(delete(PublicScan).where(
                 PublicScan.requested_at < now - PUBLIC_SCAN_KEEP))
             await s.execute(delete(Delivery).where(Delivery.created_at < now - DELIVERY_KEEP))
+            await s.execute(delete(SecurityEvent).where(
+                SecurityEvent.at < now - SECURITY_EVENT_KEEP))
             await protect.prune(s, now)
             await s.commit()
         async with self.db.session() as s:

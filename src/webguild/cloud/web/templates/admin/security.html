@@ -10,6 +10,7 @@
   <article><small>Bad API keys (sources, 24h)</small><br><strong>{{ day.get('bad_api_key', 0) }}</strong></article>
   <article><small>Blocked SSRF (sources, 24h)</small><br><strong>{{ day.get('blocked_ssrf', 0) }}</strong></article>
   <article><small>Decoy-route hits (sources, 24h)</small><br><strong>{{ day.get('canary', 0) }}</strong></article>
+  <article><small>Cross-tenant probes (sources, 24h)</small><br><strong>{{ day.get('cross_tenant', 0) }}</strong></article>
 </div>
 
 {% if events %}

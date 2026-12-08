@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from tests.cloud.conftest import ClientFactory, form_csrf
+from tests.cloud.conftest import ClientFactory, form_csrf, make_site, sign_up
 from webguild.cloud import security_events
 from webguild.cloud.db import Database
 from webguild.cloud.models import SecurityEvent
@@ -72,3 +72,25 @@ async def test_blocked_ssrf_is_recorded(
 
     rows = await events(db, security_events.BLOCKED_SSRF)
     assert len(rows) == 1 and rows[0].detail["path"] == "/scan"
+
+
+async def test_cross_tenant_probe_is_recorded(app_client: ClientFactory, db: Database) -> None:
+    """A logged-in user asking for a resource that isn't theirs is a cross-tenant probe."""
+    attacker = app_client()
+    await sign_up(attacker, "ama@example.com")
+    _, other_site = await make_site(db, email="victim@example.com",
+                                    url="https://victim.example.com/")
+
+    r = await attacker.get(f"/sites/{other_site}")
+    assert r.status_code == 404  # looks the same as a missing resource
+
+    rows = await events(db, security_events.CROSS_TENANT)
+    assert len(rows) == 1 and rows[0].detail["path"] == f"/sites/{other_site}"
+
+
+async def test_anonymous_not_found_is_not_a_probe(app_client: ClientFactory, db: Database) -> None:
+    """A not-found for an anonymous visitor (no session) is noise, not a probe."""
+    client = app_client()
+    r = await client.get("/report/" + "a" * 32)  # a bad public-scan id raises NotFound
+    assert r.status_code == 404
+    assert await events(db, security_events.CROSS_TENANT) == []

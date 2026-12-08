@@ -28,6 +28,7 @@ from webguild.cloud.twofactor import _raw_key
 BAD_API_KEY = "bad_api_key"
 BLOCKED_SSRF = "blocked_ssrf"
 CANARY = "canary"
+CROSS_TENANT = "cross_tenant"
 
 
 def source_hash(settings: CloudSettings, ip: str) -> str:

@@ -21,7 +21,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from webguild.cloud import pulse
+from webguild.cloud import pulse, security_events
 from webguild.cloud.alerts import Mailer, make_mailer
 from webguild.cloud.db import Database
 from webguild.cloud.security import LoginLimiter
@@ -29,7 +29,7 @@ from webguild.cloud.settings import CloudSettings, get_settings
 from webguild.cloud.tenancy import NotFound
 from webguild.cloud.twofactor import check_key
 from webguild.cloud.web.bodylimit import BodyLimit
-from webguild.cloud.web.deps import LoginRequired, TwoFactorRequired
+from webguild.cloud.web.deps import LoginRequired, TwoFactorRequired, client_ip
 from webguild.cloud.web.render import redirect, render
 from webguild.cloud.web.routes_devapi import ApiError, error_response
 from webguild.core.models import utcnow
@@ -173,6 +173,19 @@ def create_app(
 
     @app.exception_handler(NotFound)
     async def _not_found(request: Request, _exc: NotFound) -> Response:
+        # A logged-in user reaching one of these asked for a resource that isn't theirs (or
+        # is gone). One is a stale link; a burst from one source is id enumeration (IDOR).
+        current = getattr(request.state, "current", None)
+        if current is not None:
+            try:
+                async with state.db.session() as s:
+                    security_events.record(
+                        s, state.settings, kind=security_events.CROSS_TENANT,
+                        ip=client_ip(request), org_id=current.org.id,
+                        path=request.url.path, method=request.method)
+                    await s.commit()
+            except Exception:  # telemetry must never break the 404 itself
+                log.exception("could not record a cross-tenant probe")
         return render(request, "error.html", {"message": "Not found."}, status_code=404)
 
     @app.get("/healthz", include_in_schema=False)
