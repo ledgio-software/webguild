@@ -165,7 +165,9 @@ sudo webguild-agent install-service</code></pre>
       <header><strong>Local network</strong></header>
       {% if n.devices is none %}<p><small>Couldn't read the local network on this machine.</small></p>
       {% elif n.new_devices %}<p><span class="badge sev-{{ 'medium' if n.new_devices >= 5 else 'low' }}">{{ n.new_devices }} new</span> <small>of {{ n.devices }} device{{ 's' if n.devices != 1 }} seen. See the problems above.</small></p>
-      {% else %}<p><span class="badge sev-ok">No new devices</span> <small>{{ n.devices }} device{{ 's' if n.devices != 1 }} seen, all known for a day or more.</small></p>{% endif %}
+      {% elif n.devices == 0 %}<p><span class="badge sev-ok">No new devices</span> <small>This machine hasn't talked to any other device on its network recently.</small></p>
+      {% else %}<p><span class="badge sev-ok">No new devices</span> <small>{{ n.devices }} other device{{ 's' if n.devices != 1 }} seen; none joined in the last 24 hours.</small></p>{% endif %}
+      <p><small>New devices are counted after the first hour on a network.</small></p>
     </article>
     <article>
       <header><strong>Outgoing connections</strong></header>

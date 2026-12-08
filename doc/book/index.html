@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The WebGuild Book</title>
+<meta name="claude:search" content="A course book that explains the WebGuild security and uptime monitoring system in twelve chapters, from the big picture to running it in production. Each chapter has plain explanations, a hands-on exercise and self-test questions, with a system map, a glossary and a command cheat sheet. Reads like a technical handbook or training manual.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a patient teacher's handbook; plain words, exact facts, no hype.
+   IDEA: an architect's monograph of one building: the system drawn once, exactly, then room by room.
+   PICTURE: the system map up front: customer's things, the cloud, the alerts, every arrow labelled.
+   COLOUR and TYPE: white, black, concrete planes; safety yellow only on the reading-progress bar. Hanken Grotesk.
+   LAYOUT: modest title, wide margins, one big drawing, then chapters in one calm column with a sticky chapter row. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111111,#ecebe7);--soft:light-dark(#55554f,#a9a8a2);--plane:light-dark(#d8d8d4,#2a2a28);--plane2:light-dark(#efefec,#222220);--line:light-dark(#b9b9b4,#3d3d3a);--yellow:#ffe600}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.col{max-width:760px}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;font-weight:600;margin:0 0 14px;text-wrap:balance;letter-spacing:-.01em}
+h2{font-size:clamp(26px,3.4vw,34px);line-height:1.1;font-weight:600;margin:0 0 6px;text-wrap:balance}
+h3{font-size:20px;line-height:1.25;margin:28px 0 6px;font-weight:600}
+p,li{max-width:70ch}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:3px}
+.lede{font-size:20px;color:var(--soft);max-width:60ch;margin:0}
+small,.meta{font-size:14px;color:var(--soft)}
+header.top{display:flex;flex-wrap:wrap;gap:24px;justify-content:space-between;align-items:flex-end}
+.progress{width:min(320px,100%)}
+.bar{height:10px;background:var(--plane);border-radius:2px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;width:0;background:var(--yellow);transition:width .4s}
+figure{margin:0}
+.map{background:var(--plane2);border:1px solid var(--line);padding:clamp(12px,2vw,24px)}
+.map .scroll svg{display:block;width:100%;min-width:640px;height:auto}
+figcaption{font-size:15px;color:var(--soft);margin-top:12px;max-width:80ch}
+nav.chapters{position:static;background:var(--bg);border-block:1px solid var(--line);z-index:5}
+nav.chapters .scroll{display:flex;gap:4px;padding:8px max(5vw,16px);white-space:nowrap}
+nav.chapters a{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;min-height:44px;text-decoration:none;font-size:15px;border-radius:2px}
+nav.chapters a:hover,nav.chapters a:focus-visible{background:var(--plane)}
+nav.chapters a.done::after{content:"✓";font-size:13px;color:var(--soft)}
+@media(min-width:900px){nav.chapters{position:sticky;top:0}}
+section.ch{border-top:1px solid var(--line)}
+.chhead{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;margin-bottom:18px}
+.num{font-size:15px;color:var(--soft);font-weight:500}
+.learn{background:var(--plane2);border-left:3px solid var(--ink);padding:12px 16px;margin:16px 0 8px;max-width:760px}
+.learn b{display:block;font-size:14px;margin-bottom:2px}
+.learn ul{margin:0;padding-left:20px}
+.try{border:1px solid var(--ink);padding:16px 18px;margin:26px 0 14px;max-width:760px}
+.try h4{margin:0 0 6px;font-size:17px}
+.try ol{margin:0;padding-left:22px}
+details.quiz{margin:10px 0;max-width:760px;border-bottom:1px solid var(--line);padding:6px 0}
+details.quiz summary{cursor:pointer;font-weight:500;min-height:44px;display:flex;align-items:center}
+details.quiz p{margin:4px 0 10px}
+.mark{margin-top:18px;font:inherit;font-size:15px;font-weight:600;padding:10px 18px;min-height:44px;border:1px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;border-radius:2px}
+.mark[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.mark:focus-visible,details summary:focus-visible,nav a:focus-visible,.copy:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+table{border-collapse:collapse;width:100%;max-width:900px;margin:12px 0 8px;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+thead th{border-bottom:2px solid var(--ink);font-weight:600}
+td.n,th.n{text-align:right;white-space:nowrap}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;background:var(--plane2);padding:1px 4px;overflow-wrap:anywhere}
+.code{position:relative;max-width:900px;margin:10px 0}
+pre{background:var(--plane2);border:1px solid var(--line);padding:14px 16px;margin:0;font:14px/1.55 ui-monospace,Consolas,monospace;overflow-x:auto}
+pre code{background:none;padding:0}
+.copy{position:absolute;top:6px;right:6px;font:13px "Hanken Grotesk",sans-serif;padding:6px 10px;min-height:32px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.sev{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border:1px solid var(--ink);border-radius:2px;white-space:nowrap}
+.sev.c{background:var(--ink);color:var(--bg)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:20px;max-width:1000px}
+.card{background:var(--plane2);padding:16px 18px}
+.card h4{margin:0 0 4px;font-size:17px}
+.card p{margin:0;font-size:16px}
+.steps{counter-reset:s;list-style:none;padding:0;max-width:760px}
+.steps li{counter-increment:s;position:relative;padding-left:44px;margin:12px 0}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border:1px solid var(--ink);display:grid;place-items:center;font-size:14px;font-weight:600}
+footer{border-top:1px solid var(--line);color:var(--soft);font-size:14px}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}html{scroll-padding-top:72px}
+@media(prefers-reduced-motion:reduce){.bar i{transition:none}}
+@media(max-width:600px){body{font-size:16px}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+
+<div class="band"><div class="wrap">
+  <header class="top">
+    <div class="col">
+      <p class="meta">A course in 12 chapters · for the person who owns WebGuild</p>
+      <h1>How WebGuild works</h1>
+      <p class="lede">WebGuild watches three kinds of things for its customers: their websites, their servers and computers, and their apps. It finds weak spots the way an attacker would, warns before anything breaks, and explains every fix in plain words. This book walks through all of it, one part at a time.</p>
+    </div>
+    <div class="progress" aria-live="polite">
+      <small id="progressText">0 of 12 chapters read</small>
+      <div class="bar"><i id="progressBar"></i></div>
+    </div>
+  </header>
+</div></div>
+
+<div class="band" style="padding-top:0"><div class="wrap">
+  <figure class="map">
+    <div class="scroll">
+    <svg viewBox="0 0 960 440" role="img" aria-label="Map of WebGuild: the customer's servers, apps and scheduled jobs send data in to the WebGuild cloud; the cloud's worker scans the customer's website and sends alerts by email, WhatsApp, Slack, Teams or webhooks." font-family="Hanken Grotesk, sans-serif" fill="none" stroke="currentColor">
+      <defs><marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+      <g fill="currentColor" stroke="none" font-size="13" font-weight="600">
+        <text x="20" y="22">The customer's things</text><text x="360" y="22">WebGuild cloud</text><text x="760" y="22">How they hear about it</text>
+      </g>
+      <g stroke-width="1.5">
+        <rect x="20" y="40" width="200" height="60"/><rect x="20" y="140" width="200" height="60"/><rect x="20" y="240" width="200" height="60"/><rect x="20" y="340" width="200" height="60"/>
+        <rect x="330" y="34" width="330" height="390" stroke-dasharray="5 5" stroke-width="1"/>
+        <rect x="360" y="60" width="270" height="80"/><rect x="360" y="190" width="270" height="60"/><rect x="360" y="300" width="270" height="80"/>
+        <rect x="760" y="110" width="180" height="50"/><rect x="760" y="190" width="180" height="50"/><rect x="760" y="270" width="180" height="50"/>
+      </g>
+      <g fill="currentColor" stroke="none" font-size="15" font-weight="600" text-anchor="middle">
+        <text x="120" y="68">Server or PC</text><text x="120" y="168">Their own app</text><text x="120" y="268">Backup / cron job</text><text x="120" y="368">Their website</text>
+        <text x="495" y="92">Dashboard and API</text><text x="495" y="225">Database</text><text x="495" y="332">Worker</text>
+        <text x="850" y="140">Email</text><text x="850" y="220">WhatsApp</text><text x="850" y="300">Slack · Teams · webhook</text>
+      </g>
+      <g fill="currentColor" stroke="none" font-size="12" text-anchor="middle" opacity=".75">
+        <text x="120" y="88">runs the WebGuild Agent</text><text x="120" y="188">uses a wg_ API key</text><text x="120" y="288">has a secret ping URL</text><text x="120" y="388">public on the internet</text>
+        <text x="495" y="112">web pages, /v1 API, logins</text><text x="495" y="128">(webguild-cloud web)</text>
+        <text x="495" y="242">SQLite now, PostgreSQL live</text>
+        <text x="495" y="352">scans, uptime, alerts</text><text x="495" y="368">(webguild-cloud worker)</text>
+      </g>
+      <g stroke-width="1.5" marker-end="url(#arw)">
+        <line x1="220" y1="70" x2="358" y2="82"/><line x1="220" y1="170" x2="358" y2="104"/><line x1="220" y1="270" x2="358" y2="124"/>
+        <line x1="358" y1="345" x2="222" y2="370"/>
+        <line x1="495" y1="140" x2="495" y2="188"/><line x1="495" y1="300" x2="495" y2="252"/>
+        <line x1="630" y1="330" x2="758" y2="140"/><line x1="630" y1="340" x2="758" y2="218"/><line x1="630" y1="350" x2="758" y2="296"/>
+      </g>
+      <g fill="currentColor" stroke="none" font-size="12">
+        <text x="232" y="62">reports every 60 s</text><text x="238" y="146">API calls</text><text x="236" y="228">check-in pings</text>
+        <text x="232" y="350">scans + uptime checks</text>
+        <text x="503" y="170">saves</text><text x="503" y="282">finds due work</text>
+        <text x="660" y="226" transform="rotate(-55 660 226)">sends alerts</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Everything on the left talks <em>to</em> WebGuild; WebGuild only reaches out to scan public websites and to send alerts. The agent on a customer's machine never accepts connections and the cloud can never make it run a command.</figcaption>
+  </figure>
+</div></div>
+
+<nav class="chapters" aria-label="Chapters"><div class="scroll" id="chapterNav"></div></nav>
+
+<main>
+
+<section class="ch band" id="ch1" data-title="The big picture"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 1</span><h2>The big picture: what WebGuild is for</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>The three things WebGuild protects, and who pays for it</li><li>The plans and what each one includes</li><li>The one idea behind every feature</li></ul></div>
+  <div class="col">
+  <p>Most small businesses have a website, a server or two and maybe an app, but nobody whose job is to watch them. Attackers know that. They run tools all day that look for the same handful of mistakes: an old certificate, a database open to the internet, a forgotten <code>.env</code> file, a password-only login on a server, a domain that is about to expire.</p>
+  <p><strong>The one idea:</strong> WebGuild runs those same checks first, from the attacker's side, and tells the owner in plain words what it found and how to fix it. It never breaks in, changes anything or stores the customer's private data. It looks, reports and explains.</p>
+  <h3>Three things it watches</h3>
+  </div>
+  <div class="two">
+    <div class="card"><h4>Websites</h4><p>Scans from the outside (certificates, headers, domain, DNS, exposed files, open services) and checks that the site is up every 1 to 15 minutes. Chapters 3 to 5.</p></div>
+    <div class="card"><h4>Servers and computers</h4><p>A small program, the <em>agent</em>, runs on the machine and reports health and security signs every minute. Chapters 6 to 8.</p></div>
+    <div class="card"><h4>Apps and pipelines</h4><p>Developers call WebGuild's API from their own code: to stop bad releases, block password guessing and check links. Chapters 9 and 10.</p></div>
+  </div>
+  <div class="col">
+  <h3>The plans</h3>
+  <p>Prices are set in cedis and paid through Paystack (card or Mobile Money). Limits live in one file, <code>src/webguild/cloud/plans.py</code>: change a number there and the whole product follows.</p>
+  </div>
+  <table class="stack">
+    <thead><tr><th></th><th>Free</th><th>Pro</th><th>Agency</th></tr></thead>
+    <tbody>
+      <tr><td>Price a month</td><td>GHS 0</td><td>GHS 150</td><td>GHS 750</td></tr>
+      <tr><td>Websites</td><td>1</td><td>10</td><td>50</td></tr>
+      <tr><td>Full scan</td><td>weekly</td><td>daily</td><td>daily</td></tr>
+      <tr><td>Uptime check</td><td>every 15 min</td><td>every 5 min</td><td>every minute</td></tr>
+      <tr><td>Deep checks</td><td>no</td><td>yes</td><td>yes</td></tr>
+      <tr><td>History kept</td><td>7 days</td><td>90 days</td><td>400 days</td></tr>
+      <tr><td>Alerts by</td><td>email</td><td>email, WhatsApp</td><td>email, WhatsApp, Slack, Discord, Teams, webhooks</td></tr>
+      <tr><td>Team members</td><td>1</td><td>3</td><td>10</td></tr>
+      <tr><td>Servers (agents)</td><td>1</td><td>5</td><td>25</td></tr>
+      <tr><td>Job heartbeats</td><td>3</td><td>20</td><td>100</td></tr>
+      <tr><td>PDF reports</td><td>no</td><td>yes</td><td>yes, with the agency's own logo</td></tr>
+      <tr><td>API calls / min / key</td><td>30</td><td>120</td><td>600</td></tr>
+    </tbody>
+  </table>
+  <div class="try"><h4>Try it</h4><ol><li>Open <code>http://127.0.0.1:8000</code> and log in as <code>tester@example.com</code>.</li><li>Click through every item in the top menu once without changing anything. Write down which chapter of this book each page belongs to.</li></ol></div>
+  <details class="quiz"><summary>Does WebGuild ever log in to a customer's server or try a password?</summary><p>No. It only looks: it reads public information, opens and closes connections, and on machines with the agent it reads settings. It never tries a password, changes a setting or exploits a hole.</p></details>
+  <details class="quiz"><summary>A customer on Free wants WhatsApp alerts. What do they need?</summary><p>Pro or Agency. Free sends email only.</p></details>
+  <button class="mark" data-ch="ch1" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch2" data-title="The parts"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 2</span><h2>The parts and how they talk</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>The five pieces of code and what each does</li><li>Why the web app and the worker are separate programs</li><li>How customers' data is kept apart</li></ul></div>
+  <div class="col">
+  <p>All the code is in one Python project, in <code>src/webguild/</code>. It has five parts that share one common core.</p>
+  </div>
+  <table class="stack">
+    <thead><tr><th>Part</th><th>Folder</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Core</td><td><code>core/</code></td><td>Shared pieces: what a finding is, severity levels, the plain-language text for every problem (<code>catalog.py</code>), the help guides (<code>help.py</code>), the A+ to F grade.</td></tr>
+      <tr><td>Scanner</td><td><code>scanner/</code></td><td>The engine that checks a website. Each check is one function in <code>scanner/checks/</code>. It also runs on its own as the <code>webguild scan</code> command.</td></tr>
+      <tr><td>Cloud</td><td><code>cloud/</code></td><td>The business: accounts, sites, billing, alerts, the dashboard pages (<code>cloud/web/</code>) and the worker that runs scheduled work.</td></tr>
+      <tr><td>Agent</td><td><code>agent/</code></td><td>The program customers install on their servers and PCs (<code>webguild-agent</code>).</td></tr>
+      <tr><td>Pulse</td><td><code>pulse.py</code></td><td>A small helper that lets scheduled jobs report "I ran" or "I failed".</td></tr>
+    </tbody>
+  </table>
+  <div class="col">
+  <h3>Two programs in the cloud</h3>
+  <p><strong>The web app</strong> (<code>webguild-cloud web</code>) answers people and machines: it shows pages, takes logins, receives agent reports and API calls. It must always answer fast.</p>
+  <p><strong>The worker</strong> (<code>webguild-cloud worker</code>) does the slow work in the background: scans, uptime checks, matching software against security databases, sending alerts and emails. Every 15 seconds it asks the database "what is due now?". Each site has a <code>next_scan_at</code> and <code>next_uptime_at</code> time; a worker claims a due site with a single database update, so two workers never do the same job twice. To grow, you simply start more workers.</p>
+  <h3>Keeping customers apart</h3>
+  <p>Every customer row in the database carries an <code>org_id</code> (organisation id). Every query goes through <code>cloud/tenancy.py</code>, which adds "and it belongs to this organisation". If someone guesses another customer's site id, the answer is "not found", never someone else's data.</p>
+  <h3>Our outage is not their outage</h3>
+  <p>If WebGuild itself goes down for an hour, customers' websites and jobs must not all be reported as "down" or "late" when it comes back. So the web app records "I am alive" every 30 seconds, and the worker only blames a customer when WebGuild was up at the time. Before marking a website down it also retries, and checks a few well-known "canary" sites to be sure our own internet connection works.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Open <code>http://127.0.0.1:8000/status</code>. You see three parts: Dashboard and API, Monitoring, Alerts. Monitoring is "up" only while the worker runs.</li><li>Open the folder <code>src/webguild/scanner/checks/</code> in VS Code. Each file is a group of checks. Open <code>takeover.py</code>: the comment at the top explains the check in plain words.</li></ol></div>
+  <details class="quiz"><summary>Why not let the web app run the scans itself?</summary><p>Scans can take a minute. If the web app did them, pages would hang while it waits. Keeping slow work in the worker keeps the dashboard fast, and lets you add workers when there are many customers.</p></details>
+  <details class="quiz"><summary>What stops customer A from seeing customer B's sites?</summary><p>The <code>org_id</code> on every row, and all queries going through <code>tenancy.py</code>. A wrong id gives "not found".</p></details>
+  <button class="mark" data-ch="ch2" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch3" data-title="Website scans"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 3</span><h2>Website scans: what each check looks for</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>Every check, in groups, and the attack it prevents</li><li>The five severity levels</li><li>How the A+ to F grade is worked out</li></ul></div>
+  <div class="col">
+  <p>A scan is a list of checks. Each check looks at one thing and can produce <em>findings</em>. Every finding has an id (like <code>TLS-4</code>), a severity, a plain explanation and a fix. The texts live in <code>core/catalog.py</code>, the step-by-step guides in <code>core/help.py</code>.</p>
+  <h3>Severity levels</h3>
+  <p><span class="sev c">critical</span> attackers can use it now; fix today. <span class="sev">high</span> serious, fix this week. <span class="sev">medium</span> worth fixing soon. <span class="sev">low</span> good practice. <span class="sev">info</span> just so you know.</p>
+  <h3>The grade</h3>
+  <p>Start at 100 points. Each finding takes points away: critical 50, high 25, medium 10, low 4, info 0. Then 100 is <strong>A+</strong>, 90 or more <strong>A</strong>, 75 <strong>B</strong>, 60 <strong>C</strong>, 40 <strong>D</strong>, below that <strong>F</strong>. Serious problems also cap the grade: one critical means F at best, one high means C at best. That way a site with one dangerous hole can never look good because everything else is fine.</p>
+  <h3>The checks</h3>
+  </div>
+  <table class="stack">
+    <thead><tr><th>Ids</th><th>Group</th><th>What it checks, and why it matters</th></tr></thead>
+    <tbody>
+      <tr><td>UP-1, UP-2</td><td>Up and fast</td><td>The site answers, without errors, and not slowly. Down means lost customers.</td></tr>
+      <tr><td>TLS-1 to TLS-5</td><td>HTTPS</td><td>HTTPS is used, plain HTTP redirects to it, the certificate is valid and not about to expire, TLS 1.3 is on. Without it, people on the same Wi-Fi can read and change the traffic.</td></tr>
+      <tr><td>PQ-1</td><td>Post-quantum</td><td>The server can use the new key exchange that future quantum computers cannot break (X25519MLKEM768). Traffic recorded today could be decrypted later without it.</td></tr>
+      <tr><td>HDR-1 to 6, CSP-1, CSP-2</td><td>Browser protections</td><td>Security headers: HSTS (always HTTPS), Content Security Policy (stops injected scripts), no clickjacking, no MIME sniffing, privacy headers, no software versions on show.</td></tr>
+      <tr><td>CK-1</td><td>Cookies</td><td>Login cookies are Secure, HttpOnly and SameSite, so scripts and other sites can't steal or misuse them.</td></tr>
+      <tr><td>SEC-1</td><td>security.txt</td><td>A file that tells researchers how to report a hole to you.</td></tr>
+      <tr><td>DNS-1, DNS-2</td><td>Email spoofing</td><td>SPF and DMARC records, which stop others sending email that looks like it comes from your domain.</td></tr>
+      <tr><td>INT-1, INT-2</td><td>Domain</td><td>The domain isn't about to expire and has a transfer lock. A lost domain means a lost business.</td></tr>
+      <tr><td>INT-3</td><td>Blacklists</td><td>Google lists the site as malware or phishing (needs a Web Risk key).</td></tr>
+      <tr><td>INT-4</td><td>Hijack</td><td>The nameservers or mail servers changed since last time: a classic sign of a stolen domain.</td></tr>
+      <tr><td>INT-5</td><td>Look-alikes</td><td>About 200 near-copies of the domain (exarnple.com, example-login.com) are looked up. Registered ones are reported; higher when they can receive email, which is how phishing starts.</td></tr>
+      <tr><td>INT-6</td><td>Subdomain takeover</td><td>Subdomains found in public certificate logs that point at a service account that no longer exists. Anyone could claim it and put their pages on your domain.</td></tr>
+      <tr><td>EXP-1</td><td>Exposed files <small>(deep)</small></td><td><code>.env</code>, <code>.git</code>, backups, database dumps readable by anyone. Usually instant full compromise.</td></tr>
+      <tr><td>SUPA-1, SUPA-2</td><td>Supabase <small>(deep)</small></td><td>Database tables readable with the public key, or the secret service key leaked in the page.</td></tr>
+      <tr><td>NET-1 to NET-5</td><td>Open services <small>(deep)</small></td><td>Remote desktop, databases, Docker or Kubernetes control, FTP or SSH reachable from the internet. Ransomware gangs scan for exactly these.</td></tr>
+    </tbody>
+  </table>
+  <div class="col">
+  <p><strong>Deep</strong> checks ask for non-public addresses or knock on ports. They run only on paid plans, for sites whose owner has proved ownership (chapter 4). Everything else is what any browser can see, so it runs for any site, including the free public scan at <code>/scan</code>.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Open <code>/scan</code> while logged out (or in a private window) and scan a big public site, like <code>python.org</code>. Look at the grade, then click each finding and read its fix.</li><li>In VS Code, search <code>core/catalog.py</code> for one id you saw, like <code>"HDR-1"</code>. That's where the words came from.</li></ol></div>
+  <details class="quiz"><summary>A site has one high finding and nothing else. What's its best possible grade?</summary><p>100 − 25 = 75 would be B, but a high finding caps the grade at C. So: C.</p></details>
+  <details class="quiz"><summary>Why does a look-alike domain that can receive email count more?</summary><p>A domain set up for email is ready to send phishing messages that look like they come from the real company.</p></details>
+  <button class="mark" data-ch="ch3" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch4" data-title="Verification"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 4</span><h2>Proving ownership, and why deep checks wait for it</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>Why WebGuild won't deep-scan a site you don't own</li><li>The two ways to prove ownership</li><li>What the "Not verified yet" message means</li></ul></div>
+  <div class="col">
+  <p>Knocking on a database port or asking for <code>/.env</code> on someone else's site looks like an attack, and in many countries it can be illegal without permission. So deep checks only run after the customer proves they control the site. This also protects WebGuild: we can always show that the owner asked for it.</p>
+  <h3>Two ways, either is enough</h3>
+  <ol class="steps">
+    <li><strong>DNS record.</strong> Add a TXT record named <code>_webguild-verify.yoursite.com</code> with the value <code>webguild-verification=…</code> shown on the site's page. A separate name is used so it works even when the site itself is a CNAME.</li>
+    <li><strong>File.</strong> Put a file at <code>https://yoursite.com/.well-known/webguild-verification.txt</code> containing the token.</li>
+  </ol>
+  <p>"<em>Not verified yet: DNS record not found; file returned HTTP 404</em>" simply means neither proof is there yet. Add one, wait a few minutes for DNS, and press Verify again. Until then the site still gets all the normal checks.</p>
+  <h3>A second safety net: public addresses only</h3>
+  <p>Strangers can type any address into WebGuild. An attacker could type an internal one (<code>localhost</code>, <code>10.0.0.5</code>, or the cloud server's secret metadata address) to make our server attack its own network. This is called <em>SSRF</em>. <code>scanner/guard.py</code> stops it: every connection, including redirects, is checked to go only to public internet addresses and to web ports, and we connect to exactly the address we checked.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Add one of your own sites under Sites. Open it and find the verification box with your token.</li><li>Use the file method if you can upload files: open the file address in your browser first to check it shows the token, then press Verify.</li></ol></div>
+  <details class="quiz"><summary>Is a verified site on the Free plan deep-scanned?</summary><p>No. Deep checks need both: a verified site and a paid plan.</p></details>
+  <button class="mark" data-ch="ch4" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch5" data-title="Alerts"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 5</span><h2>Uptime, alerts and deciding what matters</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>How "down" is decided without false alarms</li><li>Where alerts go</li><li>Accepting a risk, and "I fixed it"</li></ul></div>
+  <div class="col">
+  <p>A false "your site is down" at 3 a.m. makes customers stop trusting alerts. So a failed uptime check is retried first, the canary sites confirm our own connection, and our-outage-is-not-their-outage applies (chapter 2). Only then is the site marked down, and an alert is sent. When it recovers, a "fixed" message follows.</p>
+  <h3>Alert channels</h3>
+  <p>Email always. WhatsApp on Pro and Agency (the number must first be confirmed with a 6-digit code). Slack, Discord, Teams and signed JSON webhooks on Agency. Each channel has its own minimum severity, so a team can get only critical problems in WhatsApp but everything by email. If sending fails, the worker retries after 1, 5, 15 and 60 minutes. Without an email server (like on your PC now), emails are printed in the dashboard's log instead.</p>
+  <h3>The customer decides</h3>
+  <ul>
+    <li><strong>Accept a risk</strong>: "we know, it's fine for us". The problem stops counting toward alerts and status, with a note for the team. It can be undone.</li>
+    <li><strong>I fixed it</strong>: hides the problem and rescans at once to confirm.</li>
+    <li><strong>"These changes are mine" / "We know these"</strong>: for DNS changes (INT-4) and look-alike domains (INT-5), so known things stop being reported.</li>
+  </ul>
+  <p>Every week a <strong>summary email</strong> lists each site's outages and open problems. Pro and Agency can download <strong>PDF reports</strong>; Agency's carry the agency's own name, colour and logo, so agencies can hand them to their clients.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>On a scanned site, accept one low finding with a note. See it move to the accepted list. Undo it.</li><li>Open Channels and look at the minimum-severity setting.</li></ol></div>
+  <details class="quiz"><summary>Our server was down 2 hours. Will every customer get "site down" emails when it restarts?</summary><p>No. The worker knows WebGuild was down and doesn't blame customers' sites or jobs for that time.</p></details>
+  <button class="mark" data-ch="ch5" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch6" data-title="The agent"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 6</span><h2>The agent: watching servers and computers</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>How a machine is connected</li><li>What the agent sends, and what it never sends</li><li>The fixed safety rules</li></ul></div>
+  <div class="col">
+  <p>A website scan sees only the outside. To see inside a server or PC, the customer installs the <strong>WebGuild Agent</strong>. It runs quietly in the background (a systemd service on Linux, a start-up task on Windows with a tray icon) and sends a report every 60 seconds.</p>
+  <h3>Connecting a machine</h3>
+  <ol class="steps">
+    <li>In the dashboard: Systems → Add system. You get a one-time code, valid 1 hour.</li>
+    <li>On the machine: <code>webguild-agent enroll ABCD-2345 --server https://your-webguild</code>. The code is swapped for the agent's own secret token.</li>
+    <li><code>webguild-agent install-service</code> (as administrator / root) makes it start with the machine.</li>
+  </ol>
+  <p>Removing the system in the dashboard revokes the token; the agent then stops by itself (exit code 3).</p>
+  <h3>What every report contains</h3>
+  <p>CPU, memory, disks, when it last restarted, the services the customer chose to watch, one local address checked from the machine itself, and on Windows Microsoft Defender and pending updates. Chapter 7 adds the security parts.</p>
+  <h3>The fixed safety rules</h3>
+  <p>These are promises to customers, so never weaken them:</p>
+  <ul>
+    <li><strong>Outbound only.</strong> The agent connects out over HTTPS. It opens no port, so it can't be attacked through itself.</li>
+    <li><strong>Settings are data.</strong> The cloud sends settings (which services to watch, the disk level). It can never make the agent run a command, even if WebGuild itself were hacked.</li>
+    <li><strong>Numbers and names only.</strong> Never file contents, logs, traffic, IP addresses or hardware addresses.</li>
+    <li><strong>See for yourself.</strong> <code>webguild-agent once</code> prints exactly what would be sent.</li>
+  </ul>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>In the dashboard, Systems → Add system, name it "My PC". Copy the code.</li><li>In a terminal in the project folder: <code>.\.venv\Scripts\webguild-agent enroll THE-CODE --server http://127.0.0.1:8000</code> then <code>.\.venv\Scripts\webguild-agent once</code>. Read what it would send. Then <code>.\.venv\Scripts\webguild-agent run</code> and watch the system appear in the dashboard (Ctrl+C stops it).</li></ol></div>
+  <details class="quiz"><summary>A customer asks "can your company control my server through the agent?" What's the honest answer?</summary><p>No. The agent only sends reports and receives settings as data. There is no command channel, and it opens no port.</p></details>
+  <button class="mark" data-ch="ch6" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch7" data-title="Agent security"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 7</span><h2>How attackers get in, and what the agent catches</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>The path of a typical break-in</li><li>Which agent check catches which step</li></ul></div>
+  <div class="col">
+  <p>Most break-ins follow the same path: <strong>find</strong> an open door, <strong>get in</strong>, <strong>stay</strong> hidden, then <strong>profit</strong> (steal data, mine crypto, encrypt for ransom). The agent watches each step from inside the machine.</p>
+  </div>
+  <table class="stack">
+    <thead><tr><th>Step</th><th>Agent check</th><th>What it notices</th></tr></thead>
+    <tbody>
+      <tr><td>Find</td><td>Logins and protections <small>(every 6 h)</small></td><td>SSH accepting passwords or root logins, no firewall, automatic updates off; on Windows firewall off, old SMBv1 sharing (WannaCry), Remote Desktop without its pre-login check.</td></tr>
+      <tr><td>Find</td><td>Software updates</td><td>Installed packages with known holes (from OSV.dev). Holes on CISA's "known exploited" list are critical and shown first, with ransomware use noted.</td></tr>
+      <tr><td>Find</td><td>SSH post-quantum</td><td>Whether SSH offers the quantum-safe key exchange (low).</td></tr>
+      <tr><td>Get in</td><td>Failed logins</td><td>30 or more failed logins in 15 minutes: someone is guessing passwords.</td></tr>
+      <tr><td>Get in</td><td>New devices on the network</td><td>Devices on the local network first seen in the last 24 hours, like a planted device or an intruder on the Wi-Fi.</td></tr>
+      <tr><td>Stay</td><td>Open ports</td><td>A new program listening for connections. Ports that backdoors use (4444, 31337) are critical.</td></tr>
+      <tr><td>Stay</td><td>New administrator</td><td>A new admin account appeared (high, until "It's expected").</td></tr>
+      <tr><td>Stay</td><td>Changed website files</td><td>Files added or changed in the website folder; a new <code>.php</code> or similar script is critical, since that's how webshells arrive.</td></tr>
+      <tr><td>Stay</td><td>Router impersonation, sniffing</td><td>The router's hardware address changing or being claimed by other machines (ARP spoofing), and network cards capturing everyone's traffic.</td></tr>
+      <tr><td>Profit</td><td>Suspicious outgoing connections</td><td>Programs talking to known botnet control servers (critical), or to ports used by backdoors and crypto-mining pools (high), IRC botnets (medium) or Tor (low).</td></tr>
+    </tbody>
+  </table>
+  <div class="col">
+  <p>Things that are normal for one machine and odd for another (open ports, admin accounts) are <em>learnt</em> from the first report, and new ones are shown with an "It's expected" button. The list of botnet servers comes from abuse.ch; the cloud downloads it and the agent checks its own connections against it on the machine, so the machine's connections never leave it.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>With your PC enrolled (chapter 6), open its page in Systems. Find the panels "Logins and protections" and "Network guard". Read what they say about your PC.</li><li>Open <code>src/webguild/cloud/agents.py</code> and search for <code>Problem(</code>. Each one is a message a customer can receive.</li></ol></div>
+  <details class="quiz"><summary>A server suddenly has a program connected to port 3333 on the internet. What's the likely story?</summary><p>Port 3333 is used by crypto-mining pools. Attackers who break into servers often install miners. WebGuild reports it as high.</p></details>
+  <button class="mark" data-ch="ch7" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch8" data-title="Pulse"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 8</span><h2>Pulse: heartbeats for jobs that run on their own</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>Why silent jobs are dangerous</li><li>How a job checks in</li></ul></div>
+  <div class="col">
+  <p>A nightly backup that stopped working three months ago is only found when you need the backup. Pulse fixes that: each job gets a secret URL and calls it when it runs. If the call doesn't come on time, WebGuild alerts.</p>
+  <ul>
+    <li><code>/v1/ping/TOKEN</code>: success. <code>/v1/ping/TOKEN/fail</code>: failure (a message can be sent along). <code>/v1/ping/TOKEN/start</code>: started, to measure how long it takes.</li>
+    <li>Any tool works: curl, wget, PowerShell, or <code>webguild pulse run URL -- ./backup.sh</code>, which reports start, success or failure for you.</li>
+    <li>Web apps (FastAPI, Flask, Django) can add middleware that checks in every 5 minutes with request and error counts.</li>
+  </ul>
+  <p>States: <em>new</em> (never pinged), <em>up</em>, <em>late</em>, <em>failed</em>. Only the newest 50 check-ins are kept, without IP addresses.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Heartbeats → add one with a 5-minute schedule. Copy its URL.</li><li>In a terminal: <code>curl http://127.0.0.1:8000/v1/ping/TOKEN</code>. The heartbeat turns up. Then call <code>.../fail</code> and watch it fail.</li></ol></div>
+  <details class="quiz"><summary>Why is the token in the URL enough, with no login?</summary><p>Jobs run unattended and can't log in. The long random token is the secret; a wrong one gets the same "not found" as any unknown address.</p></details>
+  <button class="mark" data-ch="ch8" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch9" data-title="Developer API"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 9</span><h2>The developer API and the release gate</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>API keys and their three kinds</li><li>How developers stop vulnerable code before it ships</li></ul></div>
+  <div class="col">
+  <p>Developers want WebGuild inside their own tools: their build pipelines, their dashboards. The <strong>developer API</strong> under <code>/v1</code> gives them everything the dashboard has, as JSON. The full reference is generated from the code at <code>/developers/docs</code>.</p>
+  <h3>Keys</h3>
+  <p>The account owner makes keys on the Developers page. A key starts with <code>wg_</code> (so secret scanners like GitHub's can spot a leaked one), is shown <strong>once</strong>, and only its hash is stored, so not even WebGuild can show it again. Three kinds:</p>
+  </div>
+  <div class="two">
+    <div class="card"><h4>read</h4><p>Look at sites, scans, systems, heartbeats and alerts.</p></div>
+    <div class="card"><h4>write</h4><p>Also add and delete sites and start scans.</p></div>
+    <div class="card"><h4>protect</h4><p>Only the protection APIs of chapter 10. Safe to put on an app server: if it leaks, it can't read the account.</p></div>
+  </div>
+  <div class="col">
+  <h3>The release gate</h3>
+  <p>Most apps are built from hundreds of open-source packages. When one has a known hole, the app has it too. The release gate checks a project's lock files (<code>requirements.txt</code>, <code>package-lock.json</code>, <code>yarn.lock</code>, <code>poetry.lock</code>, <code>Cargo.lock</code>, <code>composer.lock</code>, <code>Gemfile.lock</code>, <code>go.mod</code> and more) against OSV.dev and CISA's exploited list, and answers which packages are vulnerable, the version that fixes each one, and whether the build should stop.</p>
+  <p>Developers run it with one script, <code>webguild_check.py</code> (served at <code>/static/webguild_check.py</code>), or the GitHub Action in <code>integrations/github-action/</code>. Exit code 0 passed, 1 failed, 2 could not check. Nothing sent is stored.</p>
+  </div>
+  <div class="code"><button class="copy" type="button">Copy</button><pre><code>curl -H "Authorization: Bearer wg_..." http://127.0.0.1:8000/v1/sites
+$env:WEBGUILD_API_KEY = "wg_..."      # PowerShell; on Linux: export WEBGUILD_API_KEY=wg_...
+python webguild_check.py --url http://127.0.0.1:8000 --fail-on high</code></pre></div>
+  <div class="try"><h4>Try it</h4><ol><li>Developers → make a read key. Copy it now; you won't see it again.</li><li>Run the first command above with your key. You get your sites as JSON.</li><li>Open <code>/developers/docs</code> and find the dependency check.</li></ol></div>
+  <details class="quiz"><summary>A customer lost their key. Can you look it up for them?</summary><p>No. Only a hash is stored. They make a new key and revoke the old one.</p></details>
+  <button class="mark" data-ch="ch9" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch10" data-title="Protect APIs"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 10</span><h2>Protect APIs: guarding a customer's app while it runs</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>How the login guard stops password guessing</li><li>Checking passwords against leaks without sending them</li></ul></div>
+  <div class="col">
+  <h3>Login guard: <code>/v1/protect/login</code></h3>
+  <p>The customer's app tells WebGuild about each login: <em>attempt</em> before checking the password, then <em>failure</em> or <em>success</em>. WebGuild answers <strong>allow</strong>, <strong>challenge</strong> (ask for a captcha or code) or <strong>block</strong>. The rules:</p>
+  </div>
+  <table class="stack">
+    <thead><tr><th>Pattern</th><th>Rule</th><th>What attack it is</th></tr></thead>
+    <tbody>
+      <tr><td>One account</td><td>5 failures in 15 min: challenge. 10: block 15 min.</td><td>Guessing one person's password</td></tr>
+      <tr><td>One address</td><td>20 failures: challenge. 50: block.</td><td>One machine guessing many passwords</td></tr>
+      <tr><td>One address, many accounts</td><td>5 accounts failed in an hour: block 1 hour.</td><td>Password spraying (one common password tried on everyone)</td></tr>
+      <tr><td>The whole app</td><td>100 failures in 5 min: challenge everyone, and an "attack" alert.</td><td>A botnet attacking from thousands of addresses</td></tr>
+    </tbody>
+  </table>
+  <div class="col">
+  <p>User names and addresses are stored only as scrambled hashes, unique per customer, for 24 hours. WebGuild can count them but can't read them.</p>
+  <h3>Leaked passwords: <code>/v1/protect/password</code></h3>
+  <p>The app sends only the first 5 characters of the password's SHA-1 hash. Have I Been Pwned returns all leaked hashes that start that way, and the match is made on the app's side. The password itself never leaves the app. (Try "password": it has been seen in leaks over 52 million times.)</p>
+  <h3>Dangerous links: <code>/v1/protect/url</code></h3>
+  <p>Checks a link against Google's malware and phishing lists before the app shows or follows it. Needs a Google Web Risk key in the settings.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Make a <em>protect</em> key on the Developers page.</li><li>In <code>/developers/docs</code>, read the login example. Send 6 failures for the same user name with curl and watch the answer change from allow to challenge.</li></ol></div>
+  <details class="quiz"><summary>Why does the app send "attempt" before checking the password?</summary><p>So WebGuild can say "block" before the password is even tried. A blocked attacker gets no answer about whether their guess was right.</p></details>
+  <button class="mark" data-ch="ch10" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch11" data-title="The business"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 11</span><h2>Accounts, money and trust</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>Teams, two-factor login and data rights</li><li>How billing and downgrades work</li><li>The admin back office</li></ul></div>
+  <div class="col">
+  <h3>Accounts and teams</h3>
+  <p>New users confirm their email before adding sites. Passwords are stored with Argon2id (slow to crack by design). Two-factor login works with any authenticator app; it is required for staff. The owner can invite team members by email (1, 3 or 10 people per plan); only the owner changes the team or deletes the account.</p>
+  <h3>Billing</h3>
+  <p>Paystack, in cedis. Two ways to pay: a monthly card subscription, or Mobile Money (or card) paid 1, 3 or 12 months ahead, with 12 months for the price of 10. Reminders go out 7 days and 1 day before time runs out. A failed payment gets 7 days' grace, then the account moves to Free. <strong>Nothing is deleted on a downgrade</strong>: whatever is over the Free limits is paused, and comes back after upgrading.</p>
+  <h3>Data rights</h3>
+  <p>Anyone in the team can download all the account's data as JSON (never passwords or keys). The owner can delete the account; it needs the account name, the password and the two-factor code, and everything goes.</p>
+  <h3>Admin back office</h3>
+  <p><code>/admin</code>, for staff only (others get "not found"). Search customers, change plans, confirm an email by hand, log someone out everywhere, and see problems like failed scans or email errors. Every look at a customer and every change is written to the audit log. Make yourself staff with <code>webguild-cloud make-admin you@example.com</code>.</p>
+  <h3>Legal pages</h3>
+  <p><code>/terms</code>, <code>/privacy</code> and <code>/scanner</code> (what our scanner does and how site owners can opt out) are drafts until a lawyer reviews them. The privacy page still needs a section on what the agent sends.</p>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Make your test account staff: <code>.\.venv\Scripts\webguild-cloud make-admin tester@example.com</code>. Set up two-factor on the Account page, then open <code>/admin</code>.</li><li>On Account, download your data and look through the JSON.</li></ol></div>
+  <details class="quiz"><summary>A Pro customer with 8 sites stops paying. What happens to their sites?</summary><p>After 7 days' grace the account becomes Free. One site keeps running; the other 7 are paused, not deleted, and come back when they pay again.</p></details>
+  <button class="mark" data-ch="ch11" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="ch12" data-title="Running it"><div class="wrap">
+  <div class="chhead"><span class="num">Chapter 12</span><h2>Running WebGuild: on your PC and live</h2></div>
+  <div class="learn"><b>You will learn</b><ul><li>The everyday commands</li><li>How the live server is set up</li><li>How changes get from your PC to customers</li></ul></div>
+  <div class="col">
+  <h3>On your PC</h3>
+  <p>Two programs, in two terminals, from the project folder. The database is one file, <code>webguild-dev.db</code>. Emails go to the web terminal's log.</p>
+  </div>
+  <div class="code"><button class="copy" type="button">Copy</button><pre><code>.\.venv\Scripts\webguild-cloud web --port 8000     # the dashboard: http://127.0.0.1:8000
+.\.venv\Scripts\webguild-cloud worker              # scans, uptime, alerts (second terminal)
+.\.venv\Scripts\webguild-cloud set-plan you@example.com pro
+.\.venv\Scripts\webguild-cloud make-admin you@example.com
+.\.venv\Scripts\webguild scan https://example.com --explain   # scanner without the cloud
+.\.venv\Scripts\pytest -q                          # run all tests
+.\.venv\Scripts\ruff check src tests               # check code style</code></pre></div>
+  <div class="col">
+  <h3>Live</h3>
+  <p>One server with Docker runs five things: PostgreSQL (the database), the dashboard, the worker, Caddy (HTTPS, with post-quantum key exchange) and a daily backup. Settings go in <code>deploy/.env</code> (copy <code>deploy/.env.example</code>). The step-by-step runbook is <code>doc/Deploy.md</code>: first deploy, updates, backups and restore, and what to do when something breaks. Point an outside monitor at <code>/status.json</code>.</p>
+  <p>Must-set settings for live: <code>WEBGUILD_SECRET_KEY</code> (long and random; it encrypts two-factor secrets), <code>WEBGUILD_SECURE_COOKIES=true</code>, <code>WEBGUILD_AUTO_MIGRATE=false</code> (run <code>webguild-cloud migrate</code> on each deploy), the SMTP email settings, and the Paystack keys.</p>
+  <h3>From your PC to customers</h3>
+  <ol class="steps">
+    <li>Work on the <code>develop</code> branch. Tests and <code>ruff</code> must pass.</li>
+    <li>Commit and push to <code>develop</code>.</li>
+    <li>When it's ready, merge <code>develop</code> into <code>main</code>.</li>
+    <li>On the server: pull, rebuild, migrate (see Deploy.md). Database changes always come as migrations in <code>cloud/migrations/</code>.</li>
+  </ol>
+  <h3>Before launch</h3>
+  <ul>
+    <li>Fix the GitHub billing lock so automatic checks and agent builds run.</li>
+    <li>A lawyer reviews terms, privacy (add the agent) and the scanner page.</li>
+    <li>Deploy, then set up Paystack and the email DNS records (SPF, DKIM, DMARC), so alerts don't land in spam.</li>
+    <li>A Windows code-signing certificate for the agent installer, and testing the agent on real machines.</li>
+  </ul>
+  </div>
+  <div class="try"><h4>Try it</h4><ol><li>Stop both programs (Ctrl+C) and start them again yourself with the commands above.</li><li>Read <code>doc/Deploy.md</code> from top to bottom once, without doing it. Note anything unclear.</li></ol></div>
+  <details class="quiz"><summary>What happens if WEBGUILD_SECRET_KEY is lost?</summary><p>Two-factor secrets can't be decrypted, so every user with two-factor login has to set it up again. Keep it in a password manager.</p></details>
+  <button class="mark" data-ch="ch12" aria-pressed="false">Mark chapter as read</button>
+</div></section>
+
+<section class="ch band" id="glossary" data-title="Glossary" data-extra="1"><div class="wrap">
+  <div class="chhead"><span class="num">Reference</span><h2>Glossary</h2></div>
+  <table class="stack">
+    <thead><tr><th>Word</th><th>Meaning</th></tr></thead>
+    <tbody id="glossaryRows"></tbody>
+  </table>
+</div></section>
+
+</main>
+
+<footer class="band"><div class="wrap">Written for WebGuild's owner from the code as of December 2026. When features change, the README and <code>core/help.py</code> are the up-to-date source.</div></footer>
+
+<script>
+{
+const glossary=[
+["Agent","The WebGuild program installed on a customer's server or PC. Sends reports out; accepts nothing in."],
+["API / API key","A way for programs to talk to WebGuild. A key (starting wg_) proves who is calling."],
+["ARP spoofing","An attacker on the local network pretends to be the router, so everyone's traffic passes through them."],
+["Botnet / C2","Many infected machines controlled from a command-and-control (C2) server."],
+["Canary","A well-known site we check to be sure our own internet works before calling a customer's site down."],
+["Certificate transparency","Public logs of every HTTPS certificate issued. They reveal a domain's subdomains."],
+["CNAME","A DNS record that says \"this name is really that other name\"."],
+["CSP","Content Security Policy: a header telling browsers which scripts a page may run."],
+["CSRF","A trick that makes your browser submit a form on another site. Stopped with a secret token in every form."],
+["CVE","A public id for one known security hole, like CVE-2021-44228."],
+["DMARC / SPF","DNS records that tell email providers which servers may send mail for a domain."],
+["DNS","The internet's address book: turns names into addresses. Records: A (address), MX (mail), NS (nameservers), TXT (text)."],
+["Finding","One problem a check found, with an id, severity, explanation and fix."],
+["Hash","A one-way fingerprint of data. You can check a match but not get the data back."],
+["HSTS","A header telling browsers to always use HTTPS for a site."],
+["KEV","CISA's list of Known Exploited Vulnerabilities: holes attackers are using right now."],
+["k-anonymity","Sending only part of a hash, so the service can help without learning the whole secret."],
+["Migration","A script that changes the database structure safely, step by step."],
+["OSV.dev","A free database of known holes in open-source packages."],
+["Phishing","Fake messages or sites that trick people into giving passwords or money."],
+["Port","A numbered door on a machine. Each service listens on one (443 HTTPS, 22 SSH, 3389 Remote Desktop)."],
+["Post-quantum","Encryption designed to stay safe against future quantum computers."],
+["Promiscuous mode","A network card capturing all traffic on the network, not just its own."],
+["Rate limit","A cap on how many requests are allowed in a time, against abuse."],
+["Severity","How serious a finding is: critical, high, medium, low or info."],
+["SSRF","Tricking a server into connecting to its own internal network. Blocked by guard.py."],
+["Subdomain takeover","Claiming a forgotten subdomain whose DNS still points at a closed hosting account."],
+["TLS / HTTPS","The encryption that protects web traffic. TLS 1.3 is the newest version."],
+["Two-factor (2FA)","Logging in with a password plus a code from a phone app."],
+["Webhook","A URL that receives a message when something happens (used for alerts)."],
+["Worker","The background program that runs scans, uptime checks and alerts."]
+];
+const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+document.getElementById("glossaryRows").innerHTML=glossary.map(([w,m])=>`<tr><td><strong>${esc(w)}</strong></td><td>${esc(m)}</td></tr>`).join("");
+
+const KEY="webguild-book-read";
+let read=[];
+try{read=JSON.parse(localStorage.getItem(KEY)||"[]");if(!Array.isArray(read))read=[]}catch(e){read=[]}
+const chapters=[...document.querySelectorAll("section.ch")];
+const nav=document.getElementById("chapterNav");
+nav.innerHTML=chapters.map((s,i)=>`<a href="#${s.id}" data-id="${s.id}">${s.dataset.extra?"":(i+1)+". "}${esc(s.dataset.title)}</a>`).join("");
+const total=chapters.filter(s=>!s.dataset.extra).length;
+function render(){
+  for(const b of document.querySelectorAll(".mark")){const on=read.includes(b.dataset.ch);b.setAttribute("aria-pressed",on);b.textContent=on?"Read ✓ (click to undo)":"Mark chapter as read"}
+  for(const a of nav.querySelectorAll("a"))a.classList.toggle("done",read.includes(a.dataset.id));
+  const n=read.filter(id=>/^ch\d+$/.test(id)).length;
+  document.getElementById("progressText").textContent=`${n} of ${total} chapters read`;
+  document.getElementById("progressBar").style.width=`${Math.round(n/total*100)}%`;
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest(".mark");
+  if(b){const id=b.dataset.ch;read=read.includes(id)?read.filter(x=>x!==id):[...read,id];try{localStorage.setItem(KEY,JSON.stringify(read))}catch(err){}render();return}
+  const c=e.target.closest(".copy");
+  if(c){const text=c.parentElement.querySelector("code").textContent;navigator.clipboard.writeText(text).then(()=>{c.textContent="Copied";setTimeout(()=>c.textContent="Copy",1500)}).catch(()=>{c.textContent="Select and copy"})}
+});
+render();
+}
+</script>
+</body>
+</html>
