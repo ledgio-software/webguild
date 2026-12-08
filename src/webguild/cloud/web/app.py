@@ -185,6 +185,7 @@ def create_app(
         routes_api,
         routes_auth,
         routes_billing,
+        routes_canary,
         routes_channels,
         routes_devapi,
         routes_developers,
@@ -213,4 +214,5 @@ def create_app(
     app.include_router(routes_protect.router)
     app.include_router(routes_public.router)
     app.include_router(routes_admin.router)
+    app.include_router(routes_canary.router)
     return app

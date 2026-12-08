@@ -9,13 +9,20 @@ from fastapi import APIRouter, Form, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from webguild.cloud import audit, decisions
+from webguild.cloud import audit, decisions, security_events
 from webguild.cloud.models import Alert, FindingDecision, FindingRow, Scan, Site
 from webguild.cloud.plans import get_plan
 from webguild.cloud.security import new_token
 from webguild.cloud.tenancy import NotFound, get_owned, owned
 from webguild.cloud.verification import dns_name, file_url, txt_value, verify_site
-from webguild.cloud.web.deps import DB, CsrfUser, User, app_state, target_problem
+from webguild.cloud.web.deps import (
+    DB,
+    CsrfUser,
+    User,
+    app_state,
+    client_ip,
+    target_problem,
+)
 from webguild.cloud.web.render import redirect, render
 from webguild.core.config import SiteConfig
 from webguild.core.models import utcnow
@@ -72,6 +79,11 @@ async def add_site(
     if exists:
         return await error("You already monitor this address.")
     if problem := await target_problem(request, cfg.url):
+        if "private network" in problem:
+            security_events.record(
+                db, app_state(request).settings, kind=security_events.BLOCKED_SSRF,
+                ip=client_ip(request), org_id=current.org.id, host=cfg.host, path="/sites")
+            await db.commit()
         return await error(problem)
 
     site = Site(org_id=current.org.id, name=cfg.name.strip()[:200], url=cfg.url, host=cfg.host,

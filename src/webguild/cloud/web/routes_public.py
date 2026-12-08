@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Form, Request, Response
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from webguild.cloud import pulse
+from webguild.cloud import pulse, security_events
 from webguild.cloud.models import PublicScan
 from webguild.cloud.tenancy import NotFound
 from webguild.cloud.web.deps import DB, MaybeUser, any_csrf, app_state, client_ip, target_problem
@@ -50,6 +50,10 @@ async def start_scan(
     except ValidationError:
         return error("Enter a website address, for example example.com.")
     if problem := await target_problem(request, cfg.url):
+        if "private network" in problem:
+            security_events.record(db, settings, kind=security_events.BLOCKED_SSRF,
+                                   ip=client_ip(request), host=cfg.host, path="/scan")
+            await db.commit()
         return error(problem)
 
     recent = (await db.execute(

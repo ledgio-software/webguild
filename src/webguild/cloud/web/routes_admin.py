@@ -12,13 +12,14 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Form, Request, Response
 from sqlalchemy import func, or_, select
 
-from webguild.cloud import audit, billing, twofactor
+from webguild.cloud import audit, billing, security_events, twofactor
 from webguild.cloud.models import (
     Alert,
     AuditLog,
     Organization,
     PublicScan,
     Scan,
+    SecurityEvent,
     Site,
     User,
 )
@@ -205,3 +206,15 @@ async def audit_log(request: Request, db: DB, current: Admin) -> Response:
     entries = (await db.execute(
         select(AuditLog).order_by(AuditLog.created_at.desc()).limit(200))).scalars().all()
     return render(request, "admin/audit.html", {"entries": entries})
+
+
+@router.get("/security")
+async def security_log(request: Request, db: DB, current: Admin) -> Response:
+    events = await security_events.recent(db)
+    # How many distinct sources per kind in the last day: a spike means an active probe.
+    since = utcnow() - timedelta(days=1)
+    rows = (await db.execute(
+        select(SecurityEvent.kind, func.count(func.distinct(SecurityEvent.source)))
+        .where(SecurityEvent.at > since).group_by(SecurityEvent.kind))).all()
+    day = {kind: n for kind, n in rows}
+    return render(request, "admin/security.html", {"events": events, "day": day})

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Security events · Admin{% endblock %}
+{% block content %}
+{% include "admin/_nav.html" %}
+<h1>Security events</h1>
+<p><small>Signs that someone is probing WebGuild itself. The source is a salted hash, so the
+  same prober shows the same source without us storing anyone's address. Latest 200.</small></p>
+
+<div class="grid">
+  <article><small>Bad API keys (sources, 24h)</small><br><strong>{{ day.get('bad_api_key', 0) }}</strong></article>
+  <article><small>Blocked SSRF (sources, 24h)</small><br><strong>{{ day.get('blocked_ssrf', 0) }}</strong></article>
+  <article><small>Decoy-route hits (sources, 24h)</small><br><strong>{{ day.get('canary', 0) }}</strong></article>
+</div>
+
+{% if events %}
+<table>
+  <thead><tr><th>When</th><th>Kind</th><th>Source</th><th>Target</th></tr></thead>
+  <tbody>
+  {% for e in events %}
+    <tr>
+      <td><small>{{ e.at|when }}</small></td>
+      <td>{{ e.kind }}</td>
+      <td><code>{{ e.source[:8] }}</code></td>
+      <td><small>
+        {%- if e.detail.get('path') %}{{ e.detail['path'] }}{% endif -%}
+        {%- if e.detail.get('method') %} ({{ e.detail['method'] }}){% endif -%}
+        {%- if e.detail.get('host') %} → {{ e.detail['host'] }}{% endif -%}
+        {%- if e.detail.get('prefix') %} · key {{ e.detail['prefix'] }}…{% endif -%}
+      </small></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No security events recorded. 🎉</p>
+{% endif %}
+{% endblock %}

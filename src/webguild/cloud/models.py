@@ -450,6 +450,30 @@ class LoginEvent(Base):
     action: Mapped[str] = mapped_column(String(10))  # what we answered: allow|challenge|block
 
 
+class SecurityEvent(Base):
+    """A high-signal sign that someone is probing WebGuild itself: a bad API key, a URL that
+    points at a private network (SSRF attempt), or a hit on a decoy route.
+
+    Privacy: never stores raw keys, passwords or request bodies. The source address is kept
+    only as a salted, non-reversible hash, so staff can see 'the same source hit many
+    targets' without WebGuild holding a list of visitor IP addresses. detail holds safe
+    fields only (path, method, key prefix, outcome). Kept for 30 days.
+    """
+
+    __tablename__ = "security_events"
+    __table_args__ = (
+        Index("ix_security_events_at", "at"),
+        Index("ix_security_events_source", "source", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    kind: Mapped[str] = mapped_column(String(30))  # bad_api_key|blocked_ssrf|canary
+    source: Mapped[str] = mapped_column(String(32))  # salted hash of the client address
+    org_id: Mapped[str | None] = mapped_column(String(32), nullable=True)  # if a caller is known
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
 class ServiceStatus(Base):
     """Our own health: the web app records that it is up, so the worker never blames a
     customer's job for a check-in our servers could not receive."""

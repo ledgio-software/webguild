@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from webguild.cloud import apikeys, decisions, kev, vulns
+from webguild.cloud import apikeys, decisions, kev, security_events, vulns
 from webguild.cloud.db import Base
 from webguild.cloud.models import (
     Agent,
@@ -34,7 +34,7 @@ from webguild.cloud.models import (
 from webguild.cloud.plans import Plan, get_plan
 from webguild.cloud.security import LoginLimiter, new_token
 from webguild.cloud.tenancy import owned
-from webguild.cloud.web.deps import DB, app_state, target_problem
+from webguild.cloud.web.deps import DB, app_state, client_ip, target_problem
 from webguild.cloud.web.routes_heartbeats import ping_url
 from webguild.cloud.web.routes_sites import quantum_state
 from webguild.core import lockfiles
@@ -86,6 +86,12 @@ async def _caller(request: Request, db: DB, *, protect: bool) -> Caller:
     row = await apikeys.find(db, key) if key else None
     org = await db.get(Organization, row.org_id) if row else None
     if row is None or org is None:
+        if key is not None:  # a key was presented but did not match: log the probe
+            security_events.record(
+                db, app_state(request).settings, kind=security_events.BAD_API_KEY,
+                ip=client_ip(request), prefix=key[:apikeys.PREFIX_LENGTH],
+                path=request.url.path, method=request.method)
+            await db.commit()
         raise ApiError(401, "unauthorized",
                        "Send a valid API key: Authorization: Bearer wg_...",
                        {"WWW-Authenticate": "Bearer"})
