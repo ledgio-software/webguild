@@ -45,7 +45,7 @@
       <summary>{{ m.severity(f.severity) }} <strong>{{ f.title }}</strong> <small class="muted">{{ f.check_id }}</small></summary>
       <p>{{ f.detail }}</p>
       {% if f.why %}<p><strong>Why it matters:</strong> {{ f.why }}</p>{% endif %}
-      {% if f.fix %}<p><strong>How to fix:</strong> {{ f.fix }} <a href="/help/{{ f.check_id }}">Step-by-step guide</a></p>{% endif %}
+      {% if f.fix %}<p><strong>How to fix:</strong> {{ f.fix | fixtext }} <a href="/help/{{ f.check_id }}">Step-by-step guide</a></p>{% endif %}
       <div class="decide">
         {% if f.check_id == "INT-4" %}
         <form method="post" action="/sites/{{ site.id }}/dns/accept" class="inline">

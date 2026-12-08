@@ -8,8 +8,8 @@
 </hgroup>
 
 <article>
-  <p><strong>Why it matters:</strong> {{ issue.why }}</p>
-  <p><strong>In short:</strong> {{ issue.fix }}</p>
+  <p><strong>Why it matters:</strong> {{ issue.why | fixtext }}</p>
+  <p><strong>In short:</strong> {{ issue.fix | fixtext }}</p>
   {% if guide.more %}<p>{{ guide.more }}</p>{% endif %}
 </article>
 

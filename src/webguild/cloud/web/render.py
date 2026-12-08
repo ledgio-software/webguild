@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ from urllib.parse import quote, unquote
 from fastapi import Request, Response
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from webguild.cloud import agents, pulse
 from webguild.cloud.plans import get_plan
@@ -38,8 +41,28 @@ def when(value: datetime | None) -> str:
     return value.strftime("%Y-%m-%d %H:%M UTC") if value else "—"
 
 
+_BACKTICK = re.compile(r"`([^`]+)`")
+
+
+def fixtext(value: str) -> Markup:
+    """Render help text so each `backtick` value becomes a one-click-copyable chip.
+
+    Everything is HTML-escaped first, so the catalog text can never inject markup; only
+    the chip wrapper is added. copy.js makes the chips (and code blocks) copyable.
+    """
+    out, last = [], 0
+    for m in _BACKTICK.finditer(value):
+        out.append(html.escape(value[last:m.start()]))
+        out.append(f'<code class="copy" tabindex="0" role="button" '
+                   f'title="Click to copy">{html.escape(m.group(1))}</code>')
+        last = m.end()
+    out.append(html.escape(value[last:]))
+    return Markup("".join(out))  # noqa: S704  (every part is escaped above)
+
+
 templates.env.filters["ago"] = ago
 templates.env.filters["when"] = when
+templates.env.filters["fixtext"] = fixtext
 templates.env.filters["pulse_label"] = pulse.label
 templates.env.filters["size"] = agents.size
 

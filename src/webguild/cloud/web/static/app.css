@@ -67,6 +67,18 @@ ul.codes li { list-style: none; }
 .prose { max-width: 46rem; }
 .help-step pre { white-space: pre-wrap; }
 
+/* One-click copy (copy.js) */
+pre.has-copy { position: relative; }
+.copy-btn {
+  position: absolute; top: 0.4rem; right: 0.4rem;
+  width: auto; margin: 0; padding: 0.1rem 0.6rem;
+  font-size: 0.75rem; line-height: 1.5;
+}
+.copy-btn.copied { color: #2e7d32; border-color: #2e7d32; }
+code.copy { cursor: pointer; white-space: normal; }
+code.copy::after { content: " ⧉"; opacity: 0.55; font-size: 0.85em; }
+code.copy.copied::after { content: " ✓ copied"; opacity: 1; color: #2e7d32; }
+
 .danger-zone { border-left: 4px solid #c62828; }
 
 button.danger { background: #c62828; border-color: #c62828; }
