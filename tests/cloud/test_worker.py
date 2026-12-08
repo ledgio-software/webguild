@@ -179,6 +179,47 @@ async def test_blip_is_not_reported(db: Database, settings: CloudSettings, maile
     await worker.aclose()
 
 
+async def _set_keyword(db: Database, site_id: str, word: str) -> None:
+    async with db.session() as s:
+        site = await s.get(Site, site_id)
+        site.uptime_keyword = word
+        await s.commit()
+
+
+async def test_missing_keyword_counts_as_down(
+    db: Database, settings: CloudSettings, mailer: MemoryMailer
+) -> None:
+    """A 200 page that no longer shows the expected word is down (silent breakage)."""
+    _, site_id = await make_site(db)
+    await _set_keyword(db, site_id, "Add to cart")  # PAGE only contains "Shop"
+
+    worker = make_worker(db, settings, mailer, ok_site)
+    await only_uptime_due(db, site_id)
+    await worker.tick()
+
+    site = await site_row(db, site_id)
+    assert site.is_up is False
+    down = await alerts(db)
+    assert [a.kind for a in down] == ["down"]
+    assert "Add to cart" in down[0].body  # the alert says exactly what broke
+    await worker.aclose()
+
+
+async def test_present_keyword_stays_up(
+    db: Database, settings: CloudSettings, mailer: MemoryMailer
+) -> None:
+    _, site_id = await make_site(db)
+    await _set_keyword(db, site_id, "Shop")  # PAGE contains "Shop"
+
+    worker = make_worker(db, settings, mailer, ok_site)
+    await only_uptime_due(db, site_id)
+    await worker.tick()
+
+    assert (await site_row(db, site_id)).is_up is True
+    assert await alerts(db) == []
+    await worker.aclose()
+
+
 async def test_our_outage_is_not_their_outage(
     db: Database, settings: CloudSettings, mailer: MemoryMailer
 ) -> None:

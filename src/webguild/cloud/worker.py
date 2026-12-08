@@ -474,12 +474,17 @@ class Worker:
 
     # ------------------------------------------------------------------ uptime
 
-    async def _probe(self, url: str) -> tuple[bool, str, int | None]:
+    async def _probe(self, url: str, keyword: str | None = None) -> tuple[bool, str, int | None]:
         r = await self.net.fetch(url, follow=True, max_bytes=65_536)
         if not r.ok:
             return False, f"{r.error_kind or 'error'}: {r.error}", None
         if (r.status or 0) >= 500:
             return False, f"HTTP {r.status}", None
+        # A healthy 2xx/3xx page that no longer shows the expected word is broken, even
+        # though the server answered (silent breakage). Don't apply this to 4xx: the server
+        # answered but didn't serve the real page (403 is often bot protection blocking us).
+        if keyword and (r.status or 0) < 400 and keyword.casefold() not in r.text.casefold():
+            return False, f'HTTP {r.status}, but the page no longer shows "{keyword}"', None
         # 4xx still means the server answered (403 is often bot protection), so the site is up.
         return True, f"HTTP {r.status}", int(r.elapsed * 1000)
 
@@ -503,10 +508,10 @@ class Worker:
             org = await s.get(Organization, site.org_id)
             plan = get_plan(org.plan if org else "free")
 
-            ok, detail, ms = await self._probe(site.url)
+            ok, detail, ms = await self._probe(site.url, site.uptime_keyword)
             if not ok:  # confirm before calling it down
                 await self._sleep(self.settings.uptime_retry_seconds)
-                ok, detail, ms = await self._probe(site.url)
+                ok, detail, ms = await self._probe(site.url, site.uptime_keyword)
 
             now = utcnow()
             if not ok and not await self.we_are_online():
@@ -527,7 +532,7 @@ class Worker:
                 await raise_alert(
                     s, self.mailer, self.settings, site=site, kind="down", severity="critical",
                     subject=f"{site.name} is down",
-                    body=(f"{site.url} is not responding ({detail}).\n"
+                    body=(f"{site.url} failed its check ({detail}).\n"
                           f"We checked twice, {self.settings.uptime_retry_seconds:g} seconds "
                           "apart, and confirmed our own connection was working."),
                 )

@@ -242,6 +242,20 @@ async def pause(
     return redirect(request, f"/sites/{site.id}", flash=message, kind="success")
 
 
+@router.post("/{site_id}/keyword")
+async def set_keyword(
+    request: Request, db: DB, current: CsrfUser, site_id: str,
+    keyword: Annotated[str, Form()] = "",
+) -> Response:
+    site = await get_owned(db, Site, current.org.id, site_id)
+    word = keyword.strip()[:200]
+    site.uptime_keyword = word or None
+    await db.commit()
+    message = (f'Uptime check will now also look for "{word}" on the page.' if word
+               else "Removed the page-content check.")
+    return redirect(request, f"/sites/{site.id}", flash=message, kind="success")
+
+
 @router.post("/{site_id}/findings/{finding_id}/decide")
 async def decide(
     request: Request, db: DB, current: CsrfUser, site_id: str, finding_id: str,

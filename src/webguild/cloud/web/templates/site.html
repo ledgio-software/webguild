@@ -181,6 +181,16 @@
       </label>
       <button type="submit" class="secondary">Save</button>
     </form>
+    <form method="post" action="/sites/{{ site.id }}/keyword">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label>Word that must appear on the page
+        <input type="text" name="keyword" maxlength="200" value="{{ site.uptime_keyword or '' }}"
+               placeholder="e.g. Add to cart">
+      </label>
+      <small class="muted">Catches a broken page that still returns a normal response. Leave
+        empty to turn off. We look in the first 64&nbsp;KB of the page.</small>
+      <button type="submit" class="secondary">Save</button>
+    </form>
     <div>
       <p><small>Deleting removes the site, its scans and alerts.</small></p>
       <button class="danger" hx-post="/sites/{{ site.id }}/delete"

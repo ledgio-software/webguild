@@ -176,6 +176,10 @@ class Site(Base):
     dns_current: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     verify_method: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
+    # Silent-breakage guard: a word that must appear on a healthy page. When set and the
+    # page answers 2xx/3xx but no longer contains it, the site counts as down.
+    uptime_keyword: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
     # Scheduling
     next_scan_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     next_uptime_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
