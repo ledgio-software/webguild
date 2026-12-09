@@ -71,6 +71,28 @@ SECURITY_EVENT_KEEP = timedelta(days=30)
 # What a public report shows. No evidence: only what any visitor could see for themselves.
 PUBLIC_FINDING_FIELDS = {"check_id", "severity", "title", "detail", "why", "fix"}
 
+# Plain-language reasons an uptime probe failed, so the alert says what to look at without
+# opening the dashboard. Keyed by the fetch's error_kind (see scanner/network.py).
+_CERT = "the HTTPS certificate could not be verified (it may have expired or be misconfigured)"
+UPTIME_REASONS = {
+    "tls": _CERT,
+    "verify": _CERT,
+    "timeout": "the server did not respond in time",
+    "connect": "we could not open a connection to the server",
+    "protocol": "the server sent a response we could not read",
+}
+
+
+def uptime_reason(error_kind: str | None, error: str | None) -> str:
+    """A plain-language reason an uptime probe failed, for the alert and the dashboard."""
+    reason = UPTIME_REASONS.get(error_kind or "")
+    if reason:
+        return reason
+    if error_kind and error:
+        return f"{error_kind}: {error}"
+    return error or error_kind or "the request failed"
+
+
 Sleeper = Callable[[float], Awaitable[Any]]
 
 
@@ -481,9 +503,9 @@ class Worker:
     async def _probe(self, url: str, keyword: str | None = None) -> tuple[bool, str, int | None]:
         r = await self.net.fetch(url, follow=True, max_bytes=65_536)
         if not r.ok:
-            return False, f"{r.error_kind or 'error'}: {r.error}", None
+            return False, uptime_reason(r.error_kind, r.error), None
         if (r.status or 0) >= 500:
-            return False, f"HTTP {r.status}", None
+            return False, f"the server returned HTTP {r.status}", None
         # A healthy 2xx/3xx page that no longer shows the expected word is broken, even
         # though the server answered (silent breakage). Don't apply this to 4xx: the server
         # answered but didn't serve the real page (403 is often bot protection blocking us).

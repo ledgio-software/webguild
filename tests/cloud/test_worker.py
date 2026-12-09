@@ -14,7 +14,7 @@ from webguild.cloud.alerts import MemoryMailer
 from webguild.cloud.db import Database
 from webguild.cloud.models import Alert, FindingRow, Scan, Site
 from webguild.cloud.settings import CloudSettings
-from webguild.cloud.worker import Worker
+from webguild.cloud.worker import Worker, uptime_reason
 from webguild.core.models import utcnow
 from webguild.scanner.network import TlsInfo
 
@@ -159,6 +159,32 @@ async def test_down_then_back_up(db: Database, settings: CloudSettings, mailer: 
     assert site.is_up is True and site.down_since is None
     assert [a.kind for a in await alerts(db)] == ["down", "up"]
     assert "back up" in mailer.outbox[-1].subject
+    await worker.aclose()
+
+
+def test_uptime_reason_is_plain_language() -> None:
+    assert "certificate" in uptime_reason("tls", "SSL: CERTIFICATE_VERIFY_FAILED")
+    assert uptime_reason("timeout", None) == "the server did not respond in time"
+    assert uptime_reason("connect", None) == "we could not open a connection to the server"
+    # An unknown kind falls back to the raw detail rather than hiding it.
+    assert uptime_reason("other", "boom") == "other: boom"
+
+
+async def test_down_alert_says_why_in_plain_language(
+    db: Database, settings: CloudSettings, mailer: MemoryMailer
+) -> None:
+    _, site_id = await make_site(db)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text=PAGE)
+
+    worker = make_worker(db, settings, mailer, handler)
+    await only_uptime_due(db, site_id)
+    await worker.tick()
+
+    down = await alerts(db)
+    assert [a.kind for a in down] == ["down"]
+    assert "the server returned HTTP 503" in down[0].body
     await worker.aclose()
 
 
