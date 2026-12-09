@@ -69,6 +69,9 @@
   {% if plan.pdf_reports %}
   <p>A PDF of the last 30 days: every website's grade, uptime and problems, your systems and your heartbeats. Each website's page also has a detailed report.</p>
   <p><a href="/reports/monthly.pdf" role="button" class="secondary">Download this month's report</a></p>
+  <p><a href="/reports/incidents.pdf">Monthly incident report</a> <small class="muted">— last
+    month's incidents, or a NIL return if there were none. For a monthly incident return
+    (e.g. Bank of Ghana CISD). Add <code>?month=YYYY-MM</code> for a specific month.</small></p>
   {% if plan.white_label and current.user.role == "owner" %}
   <form method="post" action="/account/branding" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">

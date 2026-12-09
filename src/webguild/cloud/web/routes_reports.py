@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile
@@ -18,6 +19,21 @@ from webguild.core.models import utcnow
 router = APIRouter()
 
 COLOR_RE = re.compile(r"#[0-9a-fA-F]{6}")
+MONTH_RE = re.compile(r"(\d{4})-(\d{2})")
+
+
+def month_bounds(now: datetime, month: str = "") -> tuple[datetime, datetime]:
+    """UTC start (inclusive) and end (exclusive) for a YYYY-MM, or the previous full month."""
+    m = MONTH_RE.fullmatch(month.strip())
+    if m and 1 <= int(m.group(2)) <= 12:
+        year, mon = int(m.group(1)), int(m.group(2))
+    else:
+        first_this = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        prev = first_this - timedelta(days=1)  # some day in the previous month
+        year, mon = prev.year, prev.month
+    start = datetime(year, mon, 1, tzinfo=UTC)
+    end = datetime(year + (mon == 12), (mon % 12) + 1, 1, tzinfo=UTC)
+    return start, end
 
 
 def _pdf(data: bytes, name: str) -> Response:
@@ -48,6 +64,16 @@ async def monthly_report(request: Request, db: DB, current: User) -> Response:
     now = utcnow()
     data = await reports.account_pdf(db, current.org, now)
     return _pdf(data, f"{current.org.name}-{now:%Y-%m}")
+
+
+@router.get("/reports/incidents.pdf")
+async def incident_report(request: Request, db: DB, current: User, month: str = "") -> Response:
+    if not get_plan(current.org.plan).pdf_reports:
+        return _no_reports(request, "/account")
+    now = utcnow()
+    start, end = month_bounds(now, month)
+    data = await reports.incident_report_pdf(db, current.org, start, end, now)
+    return _pdf(data, f"{current.org.name}-incidents-{start:%Y-%m}")
 
 
 @router.post("/account/branding")

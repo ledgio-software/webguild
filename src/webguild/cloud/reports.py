@@ -374,6 +374,69 @@ async def site_pdf(db: AsyncSession, org: Organization, site: Site, now: datetim
     return _done(pdf)
 
 
+async def incident_report_pdf(
+    db: AsyncSession, org: Organization, start: datetime, end: datetime, now: datetime
+) -> bytes:
+    """A monthly incident summary, or a NIL return when nothing happened.
+
+    Built for an operator who must file a monthly cybersecurity incident return (for example
+    Bank of Ghana CISD para. 50, which requires a NIL report even in a quiet month). It lists
+    the real incidents WebGuild saw; recoveries and purely informational alerts are left out.
+    """
+    incidents = list((await db.execute(
+        select(Alert).where(
+            Alert.org_id == org.id, Alert.created_at >= start, Alert.created_at < end,
+            Alert.kind.not_in(("up", "recovered")), Alert.severity != "info")
+        .order_by(Alert.created_at))).scalars().all())
+    sites = {s.id: s.name for s in (await db.execute(
+        select(Site).where(Site.org_id == org.id))).scalars()}
+    agents = {a.id: a.name for a in (await db.execute(
+        select(Agent).where(Agent.org_id == org.id))).scalars()}
+    beats = {h.id: h.name for h in (await db.execute(
+        select(Heartbeat).where(Heartbeat.org_id == org.id))).scalars()}
+
+    def target(a: Alert) -> str:
+        if a.site_id:
+            return sites.get(a.site_id, "a website")
+        if a.agent_id:
+            return agents.get(a.agent_id, "a system")
+        if a.heartbeat_id:
+            return beats.get(a.heartbeat_id, "a scheduled job")
+        return "the account"
+
+    last_day = end - timedelta(days=1)
+    pdf = Report(brand_for(org), "Monthly incident report")
+    pdf.cover(f"Prepared for {org.name} on {now:%d %B %Y}",
+              [f"Reporting period: {start:%d %B %Y} to {last_day:%d %B %Y}",
+               f"Incidents recorded: {len(incidents)}"])
+
+    if not incidents:
+        pdf.heading("NIL return")
+        pdf.para("No cybersecurity incidents or outages were recorded by WebGuild for this "
+                 "reporting period.", 11, 40)
+        pdf.para("This is a NIL return.", 10, 70, "B")
+    else:
+        serious = sum(1 for a in incidents if a.severity in ("critical", "high"))
+        affected = len({a.site_id or a.agent_id or a.heartbeat_id for a in incidents})
+        pdf.stat_boxes([
+            (str(len(incidents)), "Incidents", "in the period"),
+            (str(serious), "Critical or high", "most serious"),
+            (str(affected), "Assets affected", "sites, systems or jobs"),
+        ])
+        pdf.heading("Incidents")
+        for a in incidents:
+            pdf.tag(a.severity)
+            pdf.para(f"{a.created_at:%d %b %H:%M} UTC  {target(a)} - {a.subject}", 9, 40)
+            pdf.ln(1)
+
+    pdf.heading("About this report")
+    pdf.para("This summary is generated automatically from your WebGuild monitoring, to help "
+             "you prepare your own incident return. WebGuild is monitoring software, not a "
+             "licensed assessor, and this report is not itself a regulatory submission.",
+             8.5, 110)
+    return _done(pdf)
+
+
 async def account_pdf(db: AsyncSession, org: Organization, now: datetime) -> bytes:
     pdf = Report(brand_for(org), f"Monthly report: {org.name}")
     sites = (await db.execute(select(Site).where(Site.org_id == org.id)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from PIL import Image
@@ -91,6 +91,50 @@ async def test_report_with_only_small_findings_groups_them(db: Database) -> None
         pdf = await reports.site_pdf(s, org, site, now)
     assert b"Smaller improvements" in pdf and b"Nothing urgent" in pdf
     assert b"What matters most" not in pdf  # nothing serious to headline
+
+
+def test_month_bounds_explicit_default_and_wrap() -> None:
+    from webguild.cloud.web.routes_reports import month_bounds
+    now = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+    assert month_bounds(now, "2026-03") == (
+        datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 4, 1, tzinfo=UTC))
+    assert month_bounds(now, "2026-12")[1] == datetime(2027, 1, 1, tzinfo=UTC)  # year wrap
+    assert month_bounds(now, "") == (  # default: the previous full month
+        datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC))
+    assert month_bounds(now, "nonsense")[0] == datetime(2026, 11, 1, tzinfo=UTC)
+
+
+async def test_incident_report_lists_real_incidents(db: Database) -> None:
+    org_id, site_id = await make_site(db, plan="pro")
+    start, end = datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC)
+    mid = datetime(2026, 11, 15, 9, 0, tzinfo=UTC)
+    async with db.session() as s:
+        s.add(Alert(org_id=org_id, site_id=site_id, kind="down", severity="critical",
+                    subject="Shop is down", body="", created_at=mid))
+        s.add(Alert(org_id=org_id, site_id=site_id, kind="up", severity="info",
+                    subject="Shop is back up", body="", created_at=mid))  # a recovery, excluded
+        await s.commit()
+        org = await s.get(Organization, org_id)
+        pdf = await reports.incident_report_pdf(
+            s, org, start, end, datetime(2026, 12, 9, tzinfo=UTC))
+    assert b"Shop is down" in pdf and b"Incidents" in pdf
+    assert b"NIL return" not in pdf
+    assert b"Shop is back up" not in pdf  # recoveries and info alerts are not incidents
+
+
+async def test_incident_report_is_a_nil_return_when_quiet(db: Database) -> None:
+    org_id, site_id = await make_site(db, plan="pro")
+    start, end = datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC)
+    async with db.session() as s:
+        # An incident from a different month must not leak into this return.
+        s.add(Alert(org_id=org_id, site_id=site_id, kind="down", severity="high",
+                    subject="October outage", body="", created_at=datetime(2026, 10, 5, tzinfo=UTC)))
+        await s.commit()
+        org = await s.get(Organization, org_id)
+        pdf = await reports.incident_report_pdf(
+            s, org, start, end, datetime(2026, 12, 9, tzinfo=UTC))
+    assert b"NIL return" in pdf and b"This is a NIL return" in pdf
+    assert b"October outage" not in pdf
 
 
 async def test_agency_reports_carry_the_agency_brand(db: Database) -> None:
